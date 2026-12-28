@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cardputer KeyMod Companion bench harness (host side, USB-CDC serial).
+"""KeyCmd bench harness (host side, USB-CDC serial).
 
 Single-threaded owner of the serial port. Adds on top of the firmware's serial
 bench console:

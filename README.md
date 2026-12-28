@@ -1,9 +1,10 @@
-# Openterface KeyCmd — Cardputer-Adv Companion
+# Openterface KeyCmd — Cardputer-Adv app
 
-Firmware and host tools for controlling an **Openterface KeyMod** from an
-**M5Stack Cardputer-Adv** (ESP32-S3). The Cardputer acts as a BLE central that
-speaks the KeyMod GATT protocol (service `0xFFF0`, write `0xFFF2`, notify
-`0xFFF1`, CH9329 framing) and exposes a small on-device UI.
+**KeyCmd** is the app running on an **M5Stack Cardputer-Adv** (ESP32-S3) that
+controls an **Openterface KeyMod** (the hardware KVM device). The Cardputer
+acts as a BLE central that speaks the KeyMod GATT protocol (service `0xFFF0`,
+write `0xFFF2`, notify `0xFFF1`, CH9329 framing) and exposes a small on-device
+UI.
 
 ## Features
 

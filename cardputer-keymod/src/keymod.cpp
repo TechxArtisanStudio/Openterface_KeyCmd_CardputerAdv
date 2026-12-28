@@ -15,7 +15,7 @@ static const uint16_t UUID_TX = 0xFFF1;  // KeyMod -> host (notify)
 bool KeyModClient::begin() {
   loadLast();
 
-  BTStatus st = BLE.begin("KeyMod-Cardputer");
+  BTStatus st = BLE.begin("KeyCmd");
   if (!st) {
     snprintf(_err, sizeof(_err), "BLE init failed (%d)", (int)st);
     return false;

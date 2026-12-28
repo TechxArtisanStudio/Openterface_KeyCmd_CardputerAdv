@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local test SSH server for verifying the Cardputer KeyMod Companion
+"""Local test SSH server for verifying KeyCmd (Cardputer-Adv app)
 SSH client end-to-end over the KeyMod BLE-Eth tunnel.
 
 Password auth ("bench" / "pw123" by default), one interactive shell that

@@ -1,4 +1,4 @@
-// KeyMod Companion for M5Stack Cardputer-Adv (ESP32-S3)
+// KeyCmd — companion app for the Openterface KeyMod on M5Stack Cardputer-Adv (ESP32-S3)
 //
 // Cardputer-Adv acts as a dedicated control terminal for the Openterface KeyMod:
 //   - BLE central: scan / connect / bond (passkey 666666) to the KeyMod GATT

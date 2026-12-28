@@ -14,7 +14,7 @@ static const int SD_CS = 12;
 static const char *BUILTIN[][2] = {
     {"hello",
      "# built-in demo: type text and press Enter on the target\n"
-     "type Hello from KeyMod Companion!\n"
+     "type Hello from KeyCmd!\n"
      "key enter\n"},
     {"terminal",
      "# open a terminal on most Linux desktops, then run a command\n"

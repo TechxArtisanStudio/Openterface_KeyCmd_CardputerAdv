@@ -506,7 +506,7 @@ bool LlmClient::plan(const String &task, String &source, String &err, std::vecto
   } else {
     source = String("LLM ") + (model.length() ? model : String("default"));
     String sys = String(
-                     "You are an automation planner for a Cardputer KVM companion. Reply with ONLY a JSON object, no prose and no "
+                     "You are an automation planner for the KeyCmd Cardputer app (controls an Openterface KeyMod KVM). Reply with ONLY a JSON object, no prose and no "
                      "markdown, in the form {\"title\":\"<short plan title, max 40 ASCII chars>\",\"steps\":[<step>,...]}. "
                      "Allowed steps: {\"action\":\"type\",\"text\":\"<text to type over USB HID>\"}, "
                      "{\"action\":\"run\",\"name\":\"<macro name>\"} (macros: ");

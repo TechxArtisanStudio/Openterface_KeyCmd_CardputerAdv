@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host-side LLM bridge for Cardputer KeyMod Companion (Agent tab, P2).
+"""Host-side LLM bridge for KeyCmd (Cardputer-Adv app, Agent tab).
 
 The Cardputer links no WiFi stack (flash budget) and instead sends each LLM
 request over USB-CDC serial as:

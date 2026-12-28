@@ -1,14 +1,14 @@
-# KeyMod Companion — M5Stack Cardputer-Adv (M5Launcher app)
+# KeyCmd — M5Stack Cardputer-Adv (M5Launcher app)
 
 Plain ESP32-S3 app `.bin` for bmorcelli M5Launcher (no custom partition table;
 fits Launcher's `app0` at 0x10000, size 0x150000). Built with PlatformIO
 (arduino-esp32 core 4.0.0 / NimBLE) in `../cardputer-keymod`.
 
-- `keymod-companion.bin` — build artifact from `../cardputer-keymod`, not
-  tracked in git (build it locally); verified build was 1,205,552 B, flashed
+- `keycmd.bin` — build artifact from `../cardputer-keymod`, not
+  tracked in git (build it locally); verified build is 1,205,568 B, flashed
   from M5Launcher's microSD app slot (static RAM 90,748 B / 27.7%; Flash
-  1,168,495 B / 89.1%), sha256
-  `11d3163db70d2a6e118116c535786e42efbe68f26a91771a1ddf8799b8e9530c`.
+  1,168,511 B / 89.2%), sha256
+  `49bce57153df59a44632619bc66b31ad978f6b56fd7f56b8b636764812ed6b57`.
 - `README.md` — this file.
 
 ## Install
@@ -311,7 +311,7 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   "Openterface Target") and a farther `<keymod-mac-2>` (-75 dBm).
 - Pair/bond `auth complete ok=1`, GATT `tx=1 rx=1`, MTU 60, write-no-response.
 - HID to the Mac via the near KeyMod: keyboard macro typed `Hello from KeyMod
-  Companion!` + Enter into TextEdit; relative mouse moved the cursor
+  KeyCmd!` + Enter into TextEdit; relative mouse moved the cursor
   x 877 → 1033.95; media vol+ 11 → 13.
 - 2026-12-26 final build: heap ~170 KB at boot, KeyMod ready rssi -59..-57
   mtu 60; libssh2/macro self-tests ok; offline echo self-test ok; Agent mock
@@ -582,6 +582,14 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   `{"title":"LLM Mock OK","steps":[{"action":"type","text":"ok"},
   {"action":"ping"}]}` rendered as `[plan] LLM Mock OK` / `1. type "ok"` /
   `2. ping 192.168.20.2`.
+- 2026-12-28 17:35: App renamed to **KeyCmd** (`KeyMod` now refers only to the
+  hardware device): local BLE device name `KeyCmd` (was `KeyMod-Cardputer`),
+  built-in `hello` macro text `Hello from KeyCmd!`, source/doc headers. The
+  NVS namespace stays `kmcomp` so existing bonds and saved settings survive.
+  The planner prompt also names KeyCmd. Flashed `49bce571…` (1,205,568 B,
+  RAM 90,748 B / 27.7%, Flash 1,168,511 B / 89.2%); device re-paired after
+  `~forget` + reset and booted normally, and a real-gateway `A` plan streamed
+  and rendered (`LLM mock ok check`, 3 steps).
 - SD hardware blocker unchanged: no microSD card is present (`sd=0`,
   `GO_IDLE_STATE failed`, `f_mount failed (3)`), so `/macros/*.txt` on a real
   card cannot be exercised on this bench.

@@ -1,4 +1,4 @@
-// SD-card macro scripts for KeyMod Companion
+// SD-card macro scripts for KeyCmd
 //
 // Script files live in /macros/*.txt on the microSD card (FAT). They are
 // compiled line-by-line into a list of HID atoms and replayed through KeyMod.
