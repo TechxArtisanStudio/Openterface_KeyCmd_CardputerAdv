@@ -87,7 +87,7 @@ static bool sshView = false;      // true = terminal view, false = setup form
 static bool sshOffline = false;   // local echo test (no tunnel / no SSH)
 static int sshSel = 0;            // 0 host 1 port 2 user 3 pass 4 connect 5 local
 static bool sshEdit = false;
-static String sshHost = "192.168.11.2";
+static String sshHost = "192.168.20.2";
 static String sshPort = "22";
 static String sshUser = "root";
 static String sshPass = "";
@@ -637,13 +637,6 @@ static void drawSshTab() {
   if (sshView) {
     drawSshTerminalView();
     return;
-  }
-
-  // default host from ECM info until the user edits it
-  if (!sshHostTouched && st.hasEcm) {
-    char ip[20];
-    ipToStr(st.ecm + 12, ip, sizeof(ip));
-    sshHost = ip;
   }
 
   put(6, 35, "SSH over BLE-Eth", C_CYAN);
@@ -2171,14 +2164,13 @@ static void sshLoadPrefs() {
   p.end();
   uint8_t ip[4];
   if (h.length() && parseIp(h, ip)) {
-    if (h == "192.168.20.2") {
-      // old factory default: follow the current KeyMod target instead
-      sshHost = "192.168.11.2";
+    if (h == "192.168.20.2" || h == "192.168.11.2") {
+      // factory default, or legacy saved default -> use the fixed default
+      sshHost = "192.168.20.2";
       sshHostTouched = false;
     } else {
       sshHost = h;
-      // a remembered factory default still follows the live KeyMod target
-      sshHostTouched = !(h == "192.168.11.2");
+      sshHostTouched = true;
     }
   }
   if (sshValidPort(pt)) sshPort = pt;
@@ -3191,7 +3183,7 @@ static void handleSerialConsole() {
         dirtyAt = millis();
         break;
       case 'Q':  // restore factory defaults and save
-        sshHost = "192.168.11.2";
+        sshHost = "192.168.20.2";
         sshPort = "22";
         sshUser = "root";
         sshPass = "";

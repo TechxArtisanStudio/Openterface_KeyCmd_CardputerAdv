@@ -5,10 +5,10 @@ fits Launcher's `app0` at 0x10000, size 0x150000). Built with PlatformIO
 (arduino-esp32 core 4.0.0 / NimBLE) in `../cardputer-keymod`.
 
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
-  tracked in git (build it locally); verified build is 1,205,568 B, flashed
+  tracked in git (build it locally); verified build is 1,205,488 B, flashed
   from M5Launcher's microSD app slot (static RAM 90,748 B / 27.7%; Flash
-  1,168,511 B / 89.2%), sha256
-  `49bce57153df59a44632619bc66b31ad978f6b56fd7f56b8b636764812ed6b57`.
+  1,168,439 B / 89.1%), sha256
+  `15898a34e75bff8a67dd93466efb077279d5e7719bc7f210a0ab870b47f82f85`.
 - `README.md` — this file.
 
 ## Install
@@ -129,16 +129,18 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
     fg | bg<<4, default 0x07).
 - SSH tab (`src/main.cpp`):
   - Setup form: **Host / Port / User / Pass** (`w/s` select, `Enter` edit,
-    `c` connect, `o` local echo test). Host defaults to the ECM target from
-    `0x23 0x00` + 12, default `192.168.20.2:22 root`.
+    `c` connect, `o` local echo test). Host defaults to `192.168.20.2`
+    (port `22`, user `root`); it is fixed and no longer follows the ECM
+    info reply.
   - **NVS persistence**: the form is saved to NVS namespace `kmcomp` (same
     namespace as the pairing PIN) under `sshHost` / `sshPort` / `sshUser` /
     `sshPass` whenever a field edit is confirmed with `Enter` and right
     before connecting, and loaded at boot (`[ssh] prefs load ...` in the log).
-    A saved host marks the host as user-edited so the ECM default no longer
-    overwrites it. Values are validated on load (IPv4, port 1-65535, 1-40
-    chars). The password is stored in plain text in NVS (normal for ESP32
-    NVS); serial `Q` restores the defaults.
+    A saved host different from the factory default marks the host as
+    user-edited; saved default or legacy ECM-host values are migrated to the
+    `192.168.20.2` default. Values are validated on load
+    (IPv4, port 1-65535, 1-40 chars). The password is stored in plain text in
+    NVS (normal for ESP32 NVS); serial `Q` restores the defaults.
   - Terminal view: live VT100 rendering; keys go to the shell (`Enter` → CR,
     `BS` → 0x7F, `Tab`, `Esc`, arrows); `Ctrl+]` hides the view, keeps the
     session; `Fn+\`` (Cardputer Esc) cancels/closes and returns.
@@ -181,8 +183,8 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
     (RFC 2104 ipad/opad over two plain `mbedtls_md` contexts).
 - **Verified on bench — real E2E SSH over KeyMod BLE-Eth (2026-12-26 12:06):**
   KeyMod `<keymod-mac-1>` (INFO features 0x0F) -> tunnel CONNECT
-  `192.168.11.2:2222` (Mac ECM side `en20` 192.168.11.2) -> response
-  `90 02 00 00` status 0 -> KEX with `tools/ssh_test_server.py` (paramiko,
+  `<host-ip>:2222` (host-side relay; the default target at the time) ->
+  response  `90 02 00 00` status 0 -> KEX with `tools/ssh_test_server.py` (paramiko,
   password `bench`/`pw123`, port 2222):
   `[ssh] handshake ok hostkey_sha256=39442ee1fb8020c7` (cipher `aes256-ctr`,
   MAC `hmac-sha2-256`), `authenticated user=bench`, server log `auth
@@ -590,6 +592,17 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   RAM 90,748 B / 27.7%, Flash 1,168,511 B / 89.2%); device re-paired after
   `~forget` + reset and booted normally, and a real-gateway `A` plan streamed
   and rendered (`LLM mock ok check`, 3 steps).
+- 2026-12-28 17:45: SSH default host fixed to `192.168.20.2` (user request:
+  "默认到网络应该是192.168.20.2，11.2可以不要"); the ECM-info auto-follow of
+  the old host-side address (`st.ecm + 12`) was removed, the compile-time
+  default and serial `Q` restore value are both `192.168.20.2`, and
+  `sshLoadPrefs()` migrates saved default / legacy host values to
+  `192.168.20.2` (`touched=0`). Flashed `15898a34…` (1,205,488 B, RAM
+  90,748 B / 27.7%, Flash 1,168,439 B / 89.1%). Verified on device: boot log
+  `[ssh] prefs load host=192.168.20.2 port=22 user=root passlen=0 touched=0`,
+  SSH tab shows `Host:192.168.20.2` / `Connect 192.168.20.2:22`; serial
+  `H 192.168.11.2 22 root` saved the legacy host, then after reset the log
+  showed `prefs load host=192.168.20.2 ... touched=0` (migration works).
 - SD hardware blocker unchanged: no microSD card is present (`sd=0`,
   `GO_IDLE_STATE failed`, `f_mount failed (3)`), so `/macros/*.txt` on a real
   card cannot be exercised on this bench.
@@ -604,7 +617,7 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   byte-identical to the pre-request firmware).
 - Real SSH over BLE-Eth is proven end-to-end through KeyMod tunnel against a
   real Fedora `OpenSSH_10.0` sshd (relayed via `tools/tcp_relay.py` from the
-  Mac, because the ECM link only reaches 192.168.11.2) with password auth,
+  Mac, because the ECM link only reaches the host side) with password auth,
   PTY/shell, command I/O, clean exit and reconnect. Keyboard/UI checks used
   injected `KeysState` events over the firmware's serial key command, not
   finger presses on the physical keys.
