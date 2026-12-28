@@ -1,11 +1,11 @@
 // Minimal LLM planner client for the Agent tab (P2).
 //
-// No WiFi stack is linked (it does not fit the M5Launcher app partition
-// together with libssh2/mbedTLS). Endpoint configuration is stored in NVS
-// (kmcomp keys llmUrl / llmModel / llmKey plus voice STT overrides sttUrl /
-// sttModel / sttKey) and requests are carried over the USB-CDC serial link to
-// tools/llm_bridge.py on the host, which performs the real HTTPS request to
-// an OpenAI-compatible /chat/completions endpoint (and, for voice input, an
+// Endpoint configuration is stored in NVS (kmcomp keys llmUrl / llmModel /
+// llmKey plus voice STT overrides sttUrl / sttModel / sttKey). When the WiFi
+// station has an IP the request goes directly from the Cardputer over HTTP/
+// HTTPS; otherwise it falls back to the USB-CDC serial link to
+// tools/llm_bridge.py on the host, which performs the HTTPS request to an
+// OpenAI-compatible /chat/completions endpoint (and, for voice input, an
 // /audio/transcriptions endpoint).
 //
 // When url is "mock" (the default, no credentials) the client builds a local
@@ -45,6 +45,7 @@ class LlmClient {
 
   uint32_t planCalls = 0;
   uint32_t bridgeCalls = 0;
+  uint32_t wifiCalls = 0;
   String lastError;
   String lastPlanRaw;                // raw assistant content of the last planning reply
   String lastPlanTitle;              // short plan title from {"title","steps"} replies

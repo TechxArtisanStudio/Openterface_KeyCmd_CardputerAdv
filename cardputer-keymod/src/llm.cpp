@@ -1,6 +1,8 @@
 #include "llm.h"
 
+#include "http.h"
 #include "macros.h"
+#include "wifi.h"
 
 #include <Preferences.h>
 
@@ -70,7 +72,7 @@ String LlmClient::hostOf(const String &u) const {
 
 String LlmClient::modeText() const {
   if (isMock()) return String("mock (local simulator)");
-  return String("bridge ") + model + " @" + hostOf(url);
+  return String(WIFI.gotIp() ? "wifi " : "bridge ") + model + " @" + hostOf(url);
 }
 
 // ---------------------------------------------------------------------------
@@ -474,10 +476,52 @@ String LlmClient::bridgePost(const String &body, String &err, bool streamUi) {
   return "";
 }
 
+static String apiErrText(int status, const String &body) {
+  String m;
+  if (!objString(body, "message", m) || m.length() == 0) {
+    m = body;
+    m.replace("\r", " ");
+    m.replace("\n", " ");
+    m.trim();
+    if (m.length() > 140) m = m.substring(0, 140);
+  }
+  if (m.length() == 0) m = "error";
+  return String("HTTP ") + status + ": " + m;
+}
+
 bool LlmClient::chat(const String &systemPrompt, const String &userPrompt, String &contentOut, String &err, bool streamUi) {
   String body = String("{\"model\":\"") + jsonEscape(model) + "\",\"temperature\":0.2,\"messages\":[{\"role\":\"system\",\"content\":\"" +
                 jsonEscape(systemPrompt) + "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(userPrompt) + "\"}]}";
-  String resp = bridgePost(body, err, streamUi);
+  String resp;
+  if (WIFI.gotIp()) {
+    String headers = "Content-Type: application/json\r\nAccept: application/json\r\n";
+    if (key.length()) headers += String("Authorization: Bearer ") + key + "\r\n";
+    HttpResult r;
+    uint32_t t0 = millis();
+    bool ok = httpPost(url, headers, body, r, 45000, 12288);
+    wifiCalls++;
+    Serial.printf("[llm] wifi post %s status=%d body=%u ms=%lu heap=%u max=%u err=%s\n", hostOf(url).c_str(), r.status,
+                  (unsigned)r.body.length(), (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap(),
+                  (unsigned)ESP.getMaxAllocHeap(), r.err.c_str());
+    if (!ok) {
+      err = r.err.length() ? r.err : String("wifi request failed");
+      lastError = err;
+      return false;
+    }
+    if (r.status < 200 || r.status >= 300) {
+      err = apiErrText(r.status, r.body);
+      lastError = err;
+      return false;
+    }
+    if (r.truncated) {
+      err = "response too large";
+      lastError = err;
+      return false;
+    }
+    resp = r.body;
+  } else {
+    resp = bridgePost(body, err, streamUi);
+  }
   if (resp.length() == 0) {
     if (err.length() == 0) err = "No response";
     return false;

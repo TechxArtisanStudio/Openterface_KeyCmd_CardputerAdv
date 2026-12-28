@@ -1,10 +1,12 @@
 // Voice input for the Agent tab: captures the Cardputer-Adv microphone
-// (ES8311 via M5Unified Mic_Class) as 16 kHz mono signed 16-bit PCM and
-// streams it over USB-CDC to the host bridge (tools/llm_bridge.py), which
-// posts a WAV to an OpenAI-compatible /audio/transcriptions endpoint and
-// returns the transcript.
+// (ES8311 via M5Unified Mic_Class) as 16 kHz mono signed 16-bit PCM.
 //
-// Serial protocol (same framing style as the <<LLM*>> bridge protocol):
+// Transport: when the WiFi station has an IP, audio is streamed straight to
+// the OpenAI-compatible /audio/transcriptions endpoint as a multipart POST
+// with a fixed Content-Length (WAV sized for MAX_MS; a short clip is padded
+// with silence in finish()). Chunked uploads are avoided because some
+// gateways (SiliconFlow) answer them with an empty HTTP 500. Otherwise it
+// falls back to the USB-CDC host bridge (tools/llm_bridge.py):
 //   host <- <<STTBEGIN <id> <b64(url)> <b64(api_key)> <rate> <b64(model)>
 //   host <- <<STTAUD <id> <b64(pcm_s16le_chunk)>      (repeated)
 //   host <- <<STTEND <id>
@@ -14,6 +16,8 @@
 #pragma once
 
 #include <Arduino.h>
+
+class HttpConn;
 
 class VoiceClient {
  public:
@@ -40,6 +44,7 @@ class VoiceClient {
 
   bool active() const { return _active; }
   bool mock() const { return _mock; }
+  bool viaWifi() const { return _viaWifi; }
   uint32_t samples() const { return _samples; }
   uint32_t bytes() const { return _bytes; }
   uint32_t durMs() const { return (uint32_t)((uint64_t)_samples * 1000 / RATE); }
@@ -48,13 +53,35 @@ class VoiceClient {
   String lastError;
 
  private:
+  void _closeHttp();
+  bool _queueBuf(int i);
+  bool _armAndWarm();
+  bool _stageFlush();
+  static void _onBufRelease(void *args, void *data, size_t len);
+
   bool _micReady = false;
   bool _active = false;
   bool _mock = false;
+  bool _viaWifi = false;
+  HttpConn *_http = nullptr;
+  String _boundary;
   uint32_t _id = 0;
   uint32_t _samples = 0;
   uint32_t _bytes = 0;
   uint8_t _level = 0;
+  uint32_t _micMs = 0;
+  uint32_t _httpMs = 0;
+  uint32_t _blocks = 0;
+  // M5Unified's record() is asynchronous: it queues a request into one of two
+  // caller buffers and the capture task fills it later (release callback).
+  // Both buffers stay queued so capture is continuous while a block is sent.
+  int16_t _pcm[2][BLOCK] = {};
+  volatile bool _bufReady[2] = {false, false};
+  volatile bool _bufQueued[2] = {false, false};
+  // WiFi upload staging: coalesce 4 x 20 ms blocks into one 2.5 kB TLS write.
+  static constexpr uint16_t STAGE_BLOCKS = 4;
+  uint8_t _stage[STAGE_BLOCKS * BLOCK * 2] = {};
+  uint16_t _stageLen = 0;
 };
 
 extern VoiceClient VOICE;

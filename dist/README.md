@@ -1,20 +1,38 @@
-# KeyCmd — M5Stack Cardputer-Adv (M5Launcher app)
+# KeyCmd — M5Stack Cardputer-Adv (BLE + WiFi, 7 MB factory image)
 
-Plain ESP32-S3 app `.bin` for bmorcelli M5Launcher (no custom partition table;
-fits Launcher's `app0` at 0x10000, size 0x150000). Built with PlatformIO
-(arduino-esp32 core 4.0.0 / NimBLE) in `../cardputer-keymod`.
+ESP32-S3 firmware for the Cardputer-Adv with a 7 MB `factory` partition
+(`partitions.csv`: `nvs` 0x9000/0x5000, `phy_init` 0xe000/0x1000, `factory`
+0x10000/0x700000), because the WiFi-enabled image (~1.8 MB) no longer fits the
+stock M5Launcher `app0` slot (1.25 MB). Built with PlatformIO (arduino-esp32
+core 4.0.0 / NimBLE) in `../cardputer-keymod`. The UI is direct-draw
+(`KEYCMD_NO_BACKBUF=1`, no RGB332 back buffer / shadow) to keep heap for BLE +
+WiFi + one TLS session at the same time.
 
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
-  tracked in git (build it locally); verified build is 1,238,224 B, flashed
-  from M5Launcher's microSD app slot (static RAM 92,892 B / 28.3%; Flash
-  1,200,479 B / 91.6%), sha256
-  `2e30e37547f3026afec4ceb5c5bfcdf4c1b92bc441fcf612d8fcf853467df8df`.
+  tracked in git (build it locally). It is the **merged factory image**
+  (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
+  verified build is 1,925,440 B, sha256
+  `71b8ddd5055909baf5e8472b6ea8e121ec7d8142262e2389423a633a0cd558d4`
+  (app `firmware.bin` 1,859,904 B, static RAM 86,972 B / 26.5%, Flash
+  1,818,467 B / 21.7%).
 - `README.md` — this file.
 
 ## Install
-Build `cardputer-keymod` (see the repository root `README.md`), copy the
-resulting `firmware.bin` to the microSD card used by M5Launcher and install /
-boot it from the Launcher menu (app slot). No factory merge binary needed.
+Build `cardputer-keymod` (see the repository root `README.md`) and flash over
+USB — the full image at `0x0`:
+
+```sh
+# either PlatformIO
+PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5stack-cardputer \
+  -t upload --upload-port /dev/cu.usbmodem21101
+# or esptool with the merged image
+esptool.py --chip esp32s3 write_flash 0x0 cardputer-keymod/.pio/build/m5stack-cardputer/firmware.factory.bin
+```
+
+The first flash replaces the partition table, so the M5Launcher microSD
+app-slot flow is no longer used (the old 1.25 MB app partition cannot hold the
+WiFi stack). WiFi credentials and all other settings are entered on the device
+and stored in NVS.
 
 ## Screens
 Tabs: **1** HID, **2** Macro, **3** Info, **4** SSH, **5** Agent.
@@ -207,15 +225,19 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
 - `src/llm.h/cpp`: OpenAI-compatible chat-completions client. NVS namespace
   `kmcomp` keys `llmUrl` / `llmModel` / `llmKey` (persisted; verified across
   reboot: serial `W` then reset -> boot logs `[llm] config url=... mode=bridge`).
-- Transport: the ESP32 WiFi stack does NOT fit the M5Launcher app partition
-  together with libssh2/mbedTLS (WiFi build measured 1,687,007 B vs the
-  1,310,720 B limit), so requests travel over USB-CDC serial to
-  `cardputer-keymod/tools/llm_bridge.py`:
+- Transport: WiFi-first with USB-CDC bridge fallback. When the WiFi station has
+  an IP (`WIFI.gotIp()`), `LlmClient::chat()` POSTs the OpenAI request directly
+  over HTTP(S) with `src/http.cpp` (`HttpConn` on `NetworkClient` /
+  `NetworkClientSecure` with `setInsecure()`, `setNoDelay(true)`,
+  `Content-Length` request body; 45 s timeout, 12 KB reply cap) and logs
+  `[llm] wifi post <host> status=… body=… ms=… heap=… max=… err=…`. Otherwise
+  it falls back to USB-CDC serial to `cardputer-keymod/tools/llm_bridge.py`:
   `<<LLMREQ <id> <b64(url)> <b64(key)> <openai_request_json>` ->
   `<<LLMRESP <id> OK|ERR <b64(response)>`. The host script performs the real
   HTTP(S) POST (Bearer key) to any OpenAI-compatible endpoint. The firmware
   calls `Serial.setRxBufferSize(8192)` so replies larger than the default
-  USB-CDC RX buffer are not dropped.
+  USB-CDC RX buffer are not dropped. (Streaming SSE is only implemented on the
+  bridge path; WiFi replies are parsed from the complete JSON response.)
 - Mock mode (default `url=mock`, no credentials): builds a simulated
   chat-completion JSON envelope locally and runs it through the same
   chat-content extractor and step parser as a real reply (source `LLM mock`).
@@ -352,6 +374,88 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
 - Pending: real external LLM endpoint credentials (none on bench) and physical
   keyboard interaction on the Agent/Config screens.
 
+## P2 — WiFi config + Agent/STT over WiFi (verified 2026-12-28)
+- Coexistence design (no PSRAM, 512 KB SRAM): 7 MB `factory` partition
+  (`partitions.csv`) + `KEYCMD_NO_BACKBUF=1` direct-draw UI (drops the 32.4 KB
+  RGB332 canvas and the 32.4 KB shadow) + raw ESP-IDF `esp_wifi_init()` with a
+  tuned `wifi_init_config_t` (static_rx=2, dynamic_rx=8, tx_buf_type=1,
+  dynamic_tx=8, cache_tx=2, AMPDU/AMSDU/RX-BA off, mgmt_sbuf=6, nvs off, csi
+  off), `WIFI_STORAGE_RAM`, `esp_wifi_set_ps(WIFI_PS_NONE)` (no modem sleep so
+  small TLS writes do not wait for a beacon). Measured: BLE ready heap ~137 KB
+  before WiFi, ~92–95 KB after joining the AP with `max` block ~49 KB;
+  `~wifi off` returns to ~118 KB heap / 36.8 KB max block.
+- `src/wifi.h/cpp` (`WifiClient WIFI`): NVS namespace `kmcomp` keys
+  `wifiSsid` / `wifiPass`; `begin()` loads NVS and auto-connects on boot;
+  event-driven STA with reconnect backoff (cap 100 s); `loop()` retries;
+  `connectAndSave()`, `clearConfig()`, `statusText()`, `rssi()`, `ipText()`;
+  free helpers `wifiMemLog()`, `wifiStatLog()`, `wifiTcpTest()`,
+  `wifiTlsProbe()`. Logs `[wifi] STA_START -> connect`, `associated heap=…`,
+  `got_ip <ip> rssi=… heap=… max=… min=…`, `disconnected reason=… count=…`.
+- Agent UI: Input screen now has 5 rows — Task / Plan with LLM / Voice input
+  (mic) / LLM config (…) / **WiFi config** (shows IP, `connecting`, `off` or
+  `not set`); footer `w/s Enter:ok p:plan m:mic 1-5:tabs`. `WiFi config` page
+  (`AgentPhase::WifiConfig`): SSID, masked Password, live status
+  (`status: on <ip> rssi=-NNdBm`), `[ Save & connect ]`, `w/s` select, `Enter`
+  edit / save / start edit, `Fn+\`` cancel restores the pre-edit snapshot;
+  saving an empty SSID clears WiFi (disables STA, USB bridge fallback).
+- Voice over WiFi (`src/voice.h/cpp`): when `WIFI.gotIp()` and the URL is
+  http(s), audio goes straight from the device to `/audio/transcriptions`
+  (derived from the chat URL or explicit STT URL) over TLS — no host bridge.
+  Details:
+  * **Fixed `Content-Length`, no chunked encoding**: SiliconFlow's gateway
+    answers `Transfer-Encoding: chunked` request bodies with an empty HTTP 500
+    (verified from the host: identical body 200 with Content-Length, 500 with
+    chunked, for both placeholder and exact WAV sizes). The request is built
+    for the full 12 s (`MAX_MS`) of audio with exact WAV header sizes and the
+    remainder after the user stops is zero-padded; `finish()` logs
+    `pad=<bytes>`.
+  * **Mic capture**: M5Unified's `record()` is asynchronous — it queues one of
+    two caller buffers and returns immediately; the capture task fills it and
+    calls the release callback. `VoiceClient` double-buffers `_pcm[2][320]`
+    with `setBufferReleaseCallback`, waits for a ready block, copies it out
+    and re-arms immediately. Blocks are staged 4 x 20 ms (2.56 KB) per TLS
+    write; the first two blocks after enabling the codec are discarded
+    (startup pop). Without this the loop read stale buffers and dropped
+    samples (garbled audio → empty transcript).
+  * **Recording screen partial repaint**: a full direct-draw frame takes
+    ~38 ms, which stalled capture; while recording only the elapsed time,
+    level meter and byte counter are repainted (`drawRecordingDynamic()`).
+  * **Mic gain**: vendored M5Unified Cardputer-Adv ES8311 capture profile
+    raised from ADC volume `0xBF` (0 dB) to `0xDF` (+16 dB) — speech RMS went
+    from ~60 to ~300–500 (no clipping, peak ~1.9 k of 32.7 k after the
+    startup-pop discard).
+  * Logs: `[voice] start … transport=wifi url=… clen=…`, `[voice] stop
+    samples=… blocks=… micMs=… httpMs=…`, `[voice] wifi stt resp ok=1
+    status=200 body=… pad=… ms=… heap=… max=…`, `[voice] transcript (N
+    bytes): …`. Recording footer shows `wifi` / `usb`; Transcribing shows
+    `Waiting for WiFi STT reply...` vs `host STT reply...`.
+- End-to-end verification (bench, host LLM gateway
+  `http://<llm-host>:3065/v1/chat/completions` + SiliconFlow STT):
+  * AP `<test-ap>`: boot auto-connect from NVS → `got_ip <bench-ip>
+    rssi=-32 heap=87.9k max=36.8k`; `~wifi tcp <bench-ip> 18080 OK ms=402`.
+  * Voice over WiFi HTTPS: TLS connect ~0.7–1.1 s, recording 2.66 s captured
+    133 blocks (no drops), `stop … httpMs=137`, STT reply
+    `status=200 body=98 ms=2181`, transcript `Ting the network and run.` /
+    `Ping the network and run hello.` (two runs), then LLM over WiFi
+    `[llm] wifi post <llm-host>:3065 status=200 ms=1344` → plan 3 steps
+    (`NET_PING 192.168.20.2`, `Macro: terminal`, `HID type …`), UI Plan screen
+    shown.
+  * LLM over WiFi without host bridge: serial `A` → `plan ok via LLM
+    deepseek-v4.1-flash`, 3 steps, `U` shows `mode=wifi … wifi=1`.
+  * USB bridge fallback (`~wifi off`): `transport=bridge`, 3.38 s audio via
+    `<<STTAUD`, bench `stt_live` transcribed `Ping the network and run hello.`
+    and planning continued normally.
+  * Heap after a WiFi voice session: `heap=79.7–82.4 KB`, `max=36.8 KB`
+    (TLS session buffers are freed after each request; BLE link stayed ready
+    throughout). During the TLS session `max` drops to ~14–32 KB and min free
+    heap to ~3.5 KB, so the 32.4 KB bench screenshot sprite can fail while a
+    TLS session is open (screenshots work again afterwards).
+- Bench serial helpers: `~wifi` / `~wifi stat` (state + config), `~wifi off`,
+  `~wifi join`, `~wifi clear`, `~wifi save <ssid> <pass>` (NVS + connect),
+  `~wifi <ssid> <pass>` (RAM only), `~wifi tcp <ip> <port>`,
+  `~wifi tls <host> <port>`, `~stturl <url>` (override STT URL in RAM only),
+  `~mem` (heap log + wifi stats).
+
 ## Serial bench console (Cardputer USB-C, 115200)
 `i` info/bonds/ECM · `a` tap 'a' · `f` tap F20 · `v/d` vol± · `p` play/pause ·
 `m` mouse +60 px · `b` run built-in `hello` · `c` connect to the unnamed FFF0
@@ -372,7 +476,8 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
 `W` write test bridge config to NVS · `Y` reset LLM/STT config to mock defaults ·
 `Z <stturl|-> <sttmodel> <sttkey|->` write STT config to NVS (bench; `-` clears) ·
 `~forget` erase the stored Cardputer↔KeyMod BLE bonds (bench, also `~shot`,
-`~g0`, `~imu`, `~gyro <gx> <gy> <gz>`, `~gyro off|sens|inv`, `~<key>`).
+`~g0`, `~imu`, `~gyro <gx> <gy> <gz>`, `~gyro off|sens|inv`, `~mem`,
+`~wifi …` / `~stturl <url>` as listed in the WiFi section, `~<key>`).
 
 ## Verified on the bench (2026-12-25 → 2026-12-28)
 - Boot → scan finds KeyMod `<keymod-mac-1>` (-58 dBm, attached to the Mac as USB
@@ -758,21 +863,27 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   `~gyro sens <1-100 px/deg>` (default 14).
 - Real external LLM chain verified on device through the USB serial bridge to
   an OpenAI-compatible gateway (`deepseek`): plan -> approve ->
-  SSH/HID execution -> summary. The Cardputer itself has no WiFi; direct HTTP
-  from the device is still unsupported.
+  SSH/HID execution -> summary. Since 2026-12-28 the Cardputer has WiFi
+  (BLE + WiFi coexistence build): the same chain is verified directly over
+  WiFi (`[llm] wifi post … status=200`), with the USB bridge kept as fallback
+  when WiFi is off/unconfigured.
 - Voice STT: mic capture, serial streaming, transcript → plan and real
   SiliconFlow SenseVoiceSmall transcription are verified on device (bench
   `stt_live`); STT URL / model / key are configured on the Cardputer
-  (`Agent -> LLM config`). One SiliconFlow key was invalidated by the
-  provider mid-test (`Token is invalid`) — if STT fails with HTTP 401,
-  refresh the key in `STT Key`. A physical finger test of the mic while
-  speaking directly into the Cardputer (instead of playing speech through
-  the host speakers) is still worth doing.
-- Flash headroom is tight: 91.4% of the 0x150000 M5Launcher app partition
-  after adding voice (1,198,195 B of 1,310,720 B).
+  (`Agent -> LLM config`). Since 2026-12-28 voice also streams directly over
+  WiFi HTTPS (fixed-length multipart WAV, zero-padded to 12 s) and is verified
+  end-to-end on device (transcript → auto-plan). One SiliconFlow key was
+  invalidated by the provider mid-test (`Token is invalid`) — if STT fails
+  with HTTP 401, refresh the key in `STT Key`. A physical finger test of the
+  mic while speaking directly into the Cardputer (instead of playing speech
+  through the host speakers) is still worth doing.
+- Partition: 7 MB `factory` layout, image uses 1,818,467 B of 7,340,032 B
+  (~24.8%); the old 1.25 MB M5Launcher app slot is no longer used.
 - Terminal: 16 colours only (256/truecolour approximated), 128-line
   scrollback, 40×15 cells, no underline/blink attributes.
-- SSH form and LLM config are persisted in plain-text NVS; public-key auth
-  disabled (password only); tunnel TX does not wait for ACK windows; WiFi is
-  not linked (flash budget), LLM requests require the USB host bridge or the
-  embedded mock; the local rule planner remains only as an error fallback.
+- SSH form, LLM/STT config and WiFi credentials are persisted in plain-text
+  NVS; public-key auth disabled (password only); tunnel TX does not wait for
+  ACK windows; WiFi HTTPS uses `setInsecure()` (no certificate verification);
+  LLM replies over WiFi are not streamed (complete JSON only, streaming exists
+  on the USB bridge path); the local rule planner remains only as an error
+  fallback.

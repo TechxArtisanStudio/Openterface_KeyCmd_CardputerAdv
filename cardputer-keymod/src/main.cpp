@@ -19,264 +19,8 @@
 #include "ssh.h"
 #include "llm.h"
 #include "voice.h"
+#include "wifi.h"
 
-#if KEYCMD_SPIKE_WIFI
-#include <WiFiClientSecure.h>
-#include <esp_wifi.h>
-#include <esp_event.h>
-#include <esp_netif.h>
-#include <lwip/sockets.h>
-#include <lwip/inet.h>
-#include <fcntl.h>
-#endif
-
-// ---------------------------------------------------------------------------
-// SPIKE: raw-IDF WiFi STA (no Arduino WiFi wrapper) so wifi_init_config_t
-// buffer counts can be tuned at runtime, plus heap diagnostics for the
-// BLE + WiFi coexistence measurement. Serial hooks:
-//   ~mem | ~wifi <ssid> <pass> | ~wifi def <ssid> <pass> | ~wifi off |
-//   ~wifi stat | ~wifi tcp <ip> <port> | ~wifi tls <host> <port>
-// ---------------------------------------------------------------------------
-#if KEYCMD_SPIKE_WIFI
-static bool swOn = false;
-static bool swGotIp = false;
-static uint32_t swDisc = 0, swGotAt = 0, swOnAt = 0;
-static esp_netif_t *swNetif = nullptr;
-static esp_event_handler_instance_t swWifiH = nullptr, swIpH = nullptr;
-static int swRssi();
-
-static void spikeMem(const char *tag) {
-  multi_heap_info_t hi;
-  heap_caps_get_info(&hi, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  Serial.printf("[mem] %-16s heap=%u total=%u freeInt=%u largest=%u minfree=%u alloc=%u dma_free=%u dma_largest=%u\n",
-                tag, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getHeapSize(), (unsigned)hi.total_free_bytes,
-                (unsigned)hi.largest_free_block, (unsigned)hi.minimum_free_bytes,
-                (unsigned)hi.total_allocated_bytes,
-                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
-                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
-}
-
-static int swRssi() {
-  wifi_ap_record_t ap;
-  if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) return ap.rssi;
-  return -127;
-}
-
-static void spikeWifiStat() {
-  Serial.printf("[spikewifi] on=%d gotip=%d disc=%lu rssi=%d up=%lus heap=%u max=%u min=%lu dma_free=%u\n",
-                swOn ? 1 : 0, swGotIp ? 1 : 0, (unsigned long)swDisc, swOn ? swRssi() : -127,
-                swOn ? (unsigned long)((millis() - swOnAt) / 1000) : 0UL, (unsigned)ESP.getFreeHeap(),
-                (unsigned)ESP.getMaxAllocHeap(), (unsigned long)esp_get_minimum_free_heap_size(),
-                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
-}
-
-static void spikeWifiEvent(void *arg, esp_event_base_t base, int32_t id, void *data) {
-  if (base == WIFI_EVENT) {
-    if (id == WIFI_EVENT_STA_START) {
-      Serial.println("[spikewifi] STA_START -> connect");
-      esp_wifi_connect();
-    } else if (id == WIFI_EVENT_STA_CONNECTED) {
-      Serial.printf("[spikewifi] associated heap=%u\n", (unsigned)ESP.getFreeHeap());
-    } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
-      wifi_event_sta_disconnected_t *e = (wifi_event_sta_disconnected_t *)data;
-      swGotIp = false;
-      swDisc++;
-      Serial.printf("[spikewifi] disconnected reason=%d count=%lu heap=%u\n", e ? (int)e->reason : -1,
-                    (unsigned long)swDisc, (unsigned)ESP.getFreeHeap());
-      if (swOn && swDisc < 40) esp_wifi_connect();
-    }
-  } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
-    ip_event_got_ip_t *e = (ip_event_got_ip_t *)data;
-    swGotIp = true;
-    swGotAt = millis();
-    Serial.printf("[spikewifi] got_ip " IPSTR " rssi=%d heap=%u max=%u min=%lu\n", IP2STR(&e->ip_info.ip),
-                  swRssi(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap(),
-                  (unsigned long)esp_get_minimum_free_heap_size());
-    spikeMem("wifi-got-ip");
-  }
-}
-
-static void spikeWifiStart(const String &ssid, const String &pass, bool tuned) {
-  if (swOn) {
-    Serial.println("[spikewifi] already on (send ~wifi off first)");
-    return;
-  }
-  spikeMem("wifi-before");
-  esp_err_t e = esp_netif_init();
-  if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) Serial.printf("[spikewifi] netif_init err=%d\n", (int)e);
-  e = esp_event_loop_create_default();
-  if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) Serial.printf("[spikewifi] evloop err=%d\n", (int)e);
-  swNetif = esp_netif_create_default_wifi_sta();
-  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-  if (tuned) {
-    cfg.static_rx_buf_num = 2;
-    cfg.dynamic_rx_buf_num = 8;
-    cfg.tx_buf_type = 1;  // dynamic TX buffers
-    cfg.static_tx_buf_num = 0;
-    cfg.dynamic_tx_buf_num = 8;
-    cfg.cache_tx_buf_num = 2;
-    cfg.ampdu_rx_enable = 0;
-    cfg.ampdu_tx_enable = 0;
-    cfg.amsdu_tx_enable = 0;
-    cfg.rx_ba_win = 0;
-    cfg.mgmt_sbuf_num = 6;
-    cfg.nvs_enable = 0;  // don't persist test credentials in NVS
-    cfg.csi_enable = 0;
-  }
-  e = esp_wifi_init(&cfg);
-  Serial.printf("[spikewifi] init(%s) err=%d heap=%u max=%u\n", tuned ? "tuned" : "default", (int)e,
-                (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
-  if (e != ESP_OK) return;
-  esp_wifi_set_storage(WIFI_STORAGE_RAM);
-  esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &spikeWifiEvent, nullptr, &swWifiH);
-  esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &spikeWifiEvent, nullptr, &swIpH);
-  esp_wifi_set_mode(WIFI_MODE_STA);
-  wifi_config_t wc;
-  memset(&wc, 0, sizeof(wc));
-  strncpy((char *)wc.sta.ssid, ssid.c_str(), sizeof(wc.sta.ssid) - 1);
-  strncpy((char *)wc.sta.password, pass.c_str(), sizeof(wc.sta.password) - 1);
-  wc.sta.threshold.authmode = WIFI_AUTH_OPEN;
-  wc.sta.pmf_cfg.capable = true;
-  wc.sta.pmf_cfg.required = false;
-  e = esp_wifi_set_config(WIFI_IF_STA, &wc);
-  Serial.printf("[spikewifi] set_config err=%d ssid_len=%u pass_len=%u\n", (int)e, (unsigned)ssid.length(),
-                (unsigned)pass.length());
-  e = esp_wifi_start();
-  Serial.printf("[spikewifi] start err=%d heap=%u max=%u dma_free=%u\n", (int)e, (unsigned)ESP.getFreeHeap(),
-                (unsigned)ESP.getMaxAllocHeap(),
-                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
-  swOn = true;
-  swDisc = 0;
-  swGotIp = false;
-  swOnAt = millis();
-  spikeMem("wifi-started");
-}
-
-static void spikeWifiStop() {
-  if (!swOn) {
-    Serial.println("[spikewifi] not on");
-    return;
-  }
-  swOn = false;
-  swGotIp = false;
-  esp_wifi_stop();
-  esp_wifi_deinit();
-  if (swWifiH) {
-    esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, swWifiH);
-    swWifiH = nullptr;
-  }
-  if (swIpH) {
-    esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, swIpH);
-    swIpH = nullptr;
-  }
-  if (swNetif) {
-    esp_netif_destroy_default_wifi(swNetif);
-    swNetif = nullptr;
-  }
-  spikeMem("wifi-off");
-}
-
-static void spikeTcpTest(const String &ipStr, int port) {
-  IPAddress ip;
-  if (!ip.fromString(ipStr) || port < 1 || port > 65535) {
-    Serial.println("[spiketcp] usage: ~wifi tcp <ip> <port>");
-    return;
-  }
-  struct sockaddr_in sa;
-  memset(&sa, 0, sizeof(sa));
-  sa.sin_family = AF_INET;
-  sa.sin_port = htons((uint16_t)port);
-  sa.sin_addr.s_addr = (uint32_t)ip;
-  int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (fd < 0) {
-    Serial.printf("[spiketcp] socket fail errno=%d heap=%u\n", errno, (unsigned)ESP.getFreeHeap());
-    return;
-  }
-  int fl = fcntl(fd, F_GETFL, 0);
-  fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-  uint32_t t0 = millis();
-  int r = connect(fd, (struct sockaddr *)&sa, sizeof(sa));
-  if (r != 0 && errno != EINPROGRESS) {
-    Serial.printf("[spiketcp] %s:%d connect err=%d\n", ipStr.c_str(), port, errno);
-    close(fd);
-    return;
-  }
-  if (r != 0) {
-    fd_set wfds, efds;
-    FD_ZERO(&wfds);
-    FD_ZERO(&efds);
-    FD_SET(fd, &wfds);
-    FD_SET(fd, &efds);
-    struct timeval tv;
-    tv.tv_sec = 3;
-    tv.tv_usec = 0;
-    r = select(fd + 1, nullptr, &wfds, &efds, &tv);
-    if (r <= 0) {
-      Serial.printf("[spiketcp] %s:%d timeout r=%d ms=%lu heap=%u\n", ipStr.c_str(), port, r,
-                    (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap());
-      close(fd);
-      return;
-    }
-    int soerr = 0;
-    socklen_t sl = sizeof(soerr);
-    getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl);
-    if (soerr != 0) {
-      Serial.printf("[spiketcp] %s:%d fail soerr=%d ms=%lu heap=%u\n", ipStr.c_str(), port, soerr,
-                    (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap());
-      close(fd);
-      return;
-    }
-  }
-  Serial.printf("[spiketcp] %s:%d OK ms=%lu heap=%u max=%u\n", ipStr.c_str(), port,
-                (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
-  close(fd);
-}
-
-// Minimal HTTPS probe to measure mbedTLS handshake cost while BLE + WiFi are up.
-static void spikeTlsTest(const String &host, int port) {
-  if (!swOn || !swGotIp) {
-    Serial.println("[spiketls] wifi not connected");
-    return;
-  }
-  spikeMem("tls-before");
-  WiFiClientSecure *c = new WiFiClientSecure();
-  if (!c) {
-    Serial.println("[spiketls] alloc failed");
-    return;
-  }
-  c->setInsecure();
-  c->setHandshakeTimeout(8);
-  c->setTimeout(3000);
-  uint32_t t0 = millis();
-  bool ok = c->connect(host.c_str(), (uint16_t)port);
-  Serial.printf("[spiketls] connect %s:%d ok=%d ms=%lu heap=%u max=%u\n", host.c_str(), port, ok ? 1 : 0,
-                (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
-  if (ok) {
-    spikeMem("tls-handshake");
-    String req = String("GET / HTTP/1.0\r\nHost: ") + host + "\r\nConnection: close\r\n\r\n";
-    c->print(req);
-    char buf[121];
-    int n = 0;
-    uint32_t t1 = millis();
-    while (millis() - t1 < 4000 && n < 120) {
-      while (c->available() && n < 120) {
-        int ch = c->read();
-        if (ch < 0) break;
-        buf[n++] = (ch >= 0x20 && ch < 0x7F) ? (char)ch : ' ';
-      }
-      if (!c->connected() && !c->available()) break;
-      delay(5);
-    }
-    buf[n] = 0;
-    Serial.printf("[spiketls] read n=%d heap=%u max=%u first120=[%s]\n", n, (unsigned)ESP.getFreeHeap(),
-                  (unsigned)ESP.getMaxAllocHeap(), buf);
-    spikeMem("tls-after-read");
-  }
-  c->stop();
-  delete c;
-  spikeMem("tls-after-stop");
-}
-#endif
 
 static LovyanGFX *gGfx = &M5Cardputer.Display;
 #define D (*gGfx)
@@ -346,6 +90,11 @@ static bool macroSelfTestOk = false;
 static bool autoTried = false;
 static uint32_t dirtyAt = 0;
 static uint32_t lastDraw = 0;
+static uint32_t gDrawMs = 0;
+// Recording screen: after the first full paint only the live parts (time,
+// level meter, byte counter) are refreshed. A full-screen direct draw takes
+// ~38 ms, which would stall the mic capture task (2 x 20 ms buffers).
+static bool recUiPainted = false;
 
 // --- SSH tab state ---
 static Terminal term;
@@ -373,7 +122,18 @@ struct AgentStep {
   String arg;
   String label;
 };
-enum class AgentPhase : uint8_t { Input = 0, Planning, Plan, Running, Done, Error, Config, Recording, Transcribing };
+enum class AgentPhase : uint8_t {
+  Input = 0,
+  Planning,
+  Plan,
+  Running,
+  Done,
+  Error,
+  Config,
+  Recording,
+  Transcribing,
+  WifiConfig
+};
 static AgentPhase agentPhase = AgentPhase::Input;
 static bool agentEdit = false;
 static int agentSel = 0;
@@ -388,6 +148,11 @@ static String agentSummary = "";
 static int agentCfgSel = 0;
 static bool agentCfgEdit = false;
 static String agentBackup = "";
+static int wifiCfgSel = 0;
+static bool wifiCfgEdit = false;
+static String wifiBackup = "";
+static String wifiCfgBackupSsid = "";
+static String wifiCfgBackupPass = "";
 static bool agentRawView = false;  // full-screen viewer for the raw LLM reply
 static int agentRawScroll = 0;
 
@@ -959,6 +724,7 @@ static const char *agentPhaseText() {
     case AgentPhase::Done: return "Done";
     case AgentPhase::Error: return "Failed";
     case AgentPhase::Config: return "LLM config";
+    case AgentPhase::WifiConfig: return "WiFi config";
   }
   return "?";
 }
@@ -972,9 +738,8 @@ static void drawAgentSource(int y, int minX = 0) {
   put(238 - src.length() * 6, y, src.c_str(), C_DIM);
 }
 
-static void drawAgentCfgField(int row, int y, const char *label, const String &val, bool secret,
-                              const char *emptyText = "(empty)") {
-  bool sel = (agentCfgSel == row);
+static void drawCfgField(bool sel, bool editing, int y, const char *label, const String &val, bool secret,
+                         const char *emptyText = "(empty)") {
   uint16_t bg = sel ? C_SELBG : C_BG;
   if (sel) D.fillRect(0, y - 1, 240, 10, C_SELBG);
   char lb[24];
@@ -982,13 +747,18 @@ static void drawAgentCfgField(int row, int y, const char *label, const String &v
   put(4, y, lb, sel ? C_TXT : C_DIM, bg);
   String v = val;
   if (secret) {
-    // never show the API key in clear, even while editing
+    // never show secrets in clear, even while editing
     v = "";
     for (unsigned i = 0; i < val.length(); i++) v += '*';
   }
   if (v.length() == 0) v = emptyText;
-  if (sel && agentCfgEdit) v += "_";
+  if (sel && editing) v += "_";
   putClipped(78, y, v, sel ? C_TXT : C_CYAN, bg, 27);
+}
+
+static void drawAgentCfgField(int row, int y, const char *label, const String &val, bool secret,
+                              const char *emptyText = "(empty)") {
+  drawCfgField(agentCfgSel == row, agentCfgEdit, y, label, val, secret, emptyText);
 }
 
 static const int AGENT_RAW_COLS = 38;
@@ -1364,34 +1134,43 @@ static void drawAgentTab() {
 
     bool sel0 = (agentSel == 0);
     uint16_t bg0 = sel0 ? C_SELBG : C_BG;
-    if (sel0) D.fillRect(0, 47, 240, 12, C_SELBG);
-    put(4, 49, sel0 ? "> Task:" : "  Task:", sel0 ? C_TXT : C_DIM, bg0);
+    if (sel0) D.fillRect(0, 44, 240, 12, C_SELBG);
+    put(4, 46, sel0 ? "> Task:" : "  Task:", sel0 ? C_TXT : C_DIM, bg0);
     String tv = agentTask;
     if (agentEdit) tv += "_";
     if (tv.length() == 0 && !agentEdit) tv = "(empty)";
-    putClipped(46, 49, tv, sel0 ? C_TXT : C_CYAN, bg0, 31);
+    putClipped(46, 46, tv, sel0 ? C_TXT : C_CYAN, bg0, 31);
 
     bool sel1 = (agentSel == 1);
     uint16_t bg1 = sel1 ? C_SELBG : C_BG;
-    if (sel1) D.fillRect(0, 61, 240, 12, C_SELBG);
-    put(4, 63, sel1 ? "> Plan with LLM" : "  Plan with LLM", sel1 ? C_TXT : C_GRN, bg1);
+    if (sel1) D.fillRect(0, 56, 240, 12, C_SELBG);
+    put(4, 58, sel1 ? "> Plan with LLM" : "  Plan with LLM", sel1 ? C_TXT : C_GRN, bg1);
 
     bool sel2 = (agentSel == 2);
     uint16_t bg2 = sel2 ? C_SELBG : C_BG;
-    if (sel2) D.fillRect(0, 75, 240, 12, C_SELBG);
-    put(4, 77, sel2 ? "> Voice input (mic)" : "  Voice input (mic)", sel2 ? C_TXT : C_AMBER, bg2);
+    if (sel2) D.fillRect(0, 68, 240, 12, C_SELBG);
+    put(4, 70, sel2 ? "> Voice input (mic)" : "  Voice input (mic)", sel2 ? C_TXT : C_AMBER, bg2);
 
     bool sel3 = (agentSel == 3);
     uint16_t bg3 = sel3 ? C_SELBG : C_BG;
-    if (sel3) D.fillRect(0, 89, 240, 12, C_SELBG);
+    if (sel3) D.fillRect(0, 80, 240, 12, C_SELBG);
     snprintf(buf, sizeof(buf), "%c LLM config (%s)", sel3 ? '>' : ' ', LLM.isMock() ? "mock" : "endpoint");
-    put(4, 91, buf, sel3 ? C_TXT : C_CYAN, bg3);
+    put(4, 82, buf, sel3 ? C_TXT : C_CYAN, bg3);
+
+    bool sel4 = (agentSel == 4);
+    uint16_t bg4 = sel4 ? C_SELBG : C_BG;
+    if (sel4) D.fillRect(0, 92, 240, 12, C_SELBG);
+    String ws = WIFI.gotIp() ? WIFI.ipText()
+                             : (WIFI.on() ? String("connecting")
+                                          : (WIFI.configured() ? String("off") : String("not set")));
+    snprintf(buf, sizeof(buf), "%c WiFi config (%s)", sel4 ? '>' : ' ', ws.c_str());
+    putClipped(4, 94, buf, sel4 ? C_TXT : C_AMBER, bg4, 39);
 
     if (agentMsg.length())
-      putClipped(6, 106, agentMsg, C_RED, C_BG, 38);
+      putClipped(6, 108, agentMsg, C_RED, C_BG, 38);
     else {
       String md = String("mode: ") + LLM.modeText();
-      putClipped(6, 106, md, C_DIM, C_BG, 38);
+      putClipped(6, 108, md, C_DIM, C_BG, 38);
     }
 
     D.fillRect(0, 120, 240, 15, C_BAR);
@@ -1416,12 +1195,14 @@ static void drawAgentTab() {
       uint16_t c = on ? (i > 18 ? C_RED : (i > 12 ? C_AMBER : C_GRN)) : C_BAR;
       D.fillRect(12 + i * 9, 72, 7, 12, c);
     }
-    putWrapped(6, 92, String("Streamed to host STT bridge, then auto-planned. Enter: stop  Fn+`: cancel"), C_DIM, C_BG,
-               38, 2, 10);
+    String rh = VOICE.viaWifi() ? String("Streaming to STT over WiFi, then auto-planned. Enter: stop  Fn+`: cancel")
+                                : String("Streamed to host STT bridge, then auto-planned. Enter: stop  Fn+`: cancel");
+    putWrapped(6, 92, rh, C_DIM, C_BG, 38, 2, 10);
     D.fillRect(0, 120, 240, 15, C_BAR);
-    snprintf(buf, sizeof(buf), "rec %lu.%lukB  mic 16kHz mono  Enter:stop", (unsigned long)(VOICE.bytes() / 1000),
-             (unsigned long)((VOICE.bytes() % 1000) / 100));
+    snprintf(buf, sizeof(buf), "rec %lu.%lukB  %s  Enter:stop", (unsigned long)(VOICE.bytes() / 1000),
+             (unsigned long)((VOICE.bytes() % 1000) / 100), VOICE.viaWifi() ? "wifi" : "usb");
     put(4, 123, buf, C_DIM, C_BAR);
+    recUiPainted = true;
     return;
   }
 
@@ -1434,10 +1215,10 @@ static void drawAgentTab() {
              (unsigned long)((VOICE.bytes() % 1000) / 100), (unsigned long)(VOICE.durMs() / 1000),
              (unsigned long)((VOICE.durMs() % 1000) / 100));
     put(6, 58, buf, C_DIM);
-    put(6, 76, "Waiting for host STT reply...", C_TXT);
+    put(6, 76, VOICE.viaWifi() ? "Waiting for WiFi STT reply..." : "Waiting for host STT reply...", C_TXT);
     putWrapped(6, 94, String("Result fills the Task field and is planned automatically."), C_DIM, C_BG, 38, 2, 10);
     D.fillRect(0, 120, 240, 15, C_BAR);
-    put(4, 123, "host bridge: /audio/transcriptions", C_DIM, C_BAR);
+    put(4, 123, VOICE.viaWifi() ? "wifi: /audio/transcriptions" : "host bridge: /audio/transcriptions", C_DIM, C_BAR);
     return;
   }
 
@@ -1456,6 +1237,28 @@ static void drawAgentTab() {
     if (agentMsg.length()) putClipped(6, 112, agentMsg, C_RED, C_BG, 38);
     D.fillRect(0, 120, 240, 15, C_BAR);
     if (agentCfgEdit)
+      put(4, 123, "Enter:done Fn+`:cancel BS:del", C_DIM, C_BAR);
+    else
+      put(4, 123, "w/s:sel Enter:edit/save Fn+`:back", C_DIM, C_BAR);
+    return;
+  }
+
+  if (agentPhase == AgentPhase::WifiConfig) {
+    put(6, 35, "WiFi config (NVS)", C_CYAN);
+    String st = WIFI.gotIp() ? WIFI.ipText() : (WIFI.on() ? String("connecting") : String("off"));
+    put(238 - (int)st.length() * 6, 35, st.c_str(), WIFI.gotIp() ? C_GRN : (WIFI.on() ? C_AMBER : C_DIM));
+    drawCfgField(wifiCfgSel == 0, wifiCfgEdit && wifiCfgSel == 0, 46, "SSID", WIFI.ssid, false);
+    drawCfgField(wifiCfgSel == 1, wifiCfgEdit && wifiCfgSel == 1, 55, "Password", WIFI.pass, true, "(open)");
+    putClipped(6, 66, String("status: ") + WIFI.statusText(), WIFI.gotIp() ? C_GRN : C_DIM, C_BG, 38);
+    putWrapped(6, 78, String("Save applies immediately. Empty SSID disables WiFi (USB bridge fallback)."), C_DIM,
+               C_BG, 38, 2, 10);
+    bool wsave = (wifiCfgSel == 2);
+    if (wsave) D.fillRect(0, 100, 240, 10, C_SELBG);
+    put(4, 101, wsave ? "> [ Save & connect ]" : "  [ Save & connect ]", wsave ? C_TXT : C_GRN,
+        wsave ? C_SELBG : C_BG);
+    if (agentMsg.length()) putClipped(6, 112, agentMsg, C_RED, C_BG, 38);
+    D.fillRect(0, 120, 240, 15, C_BAR);
+    if (wifiCfgEdit)
       put(4, 123, "Enter:done Fn+`:cancel BS:del", C_DIM, C_BAR);
     else
       put(4, 123, "w/s:sel Enter:edit/save Fn+`:back", C_DIM, C_BAR);
@@ -1551,6 +1354,7 @@ static void drawMenu() {
 
 // Draw the current screen into whatever gGfx points at (no panel I/O here).
 static void drawContent() {
+  recUiPainted = false;
   D.startWrite();
   D.fillScreen(C_BG);
   drawTopBar();
@@ -1648,7 +1452,32 @@ static void presentFrame() {
   gPushTotFrames++;
 }
 
+// Fast partial repaint of the Recording screen (time, level meter, byte count)
+// so the loop keeps feeding the mic capture task every ~20 ms.
+static void drawRecordingDynamic() {
+  char buf[48];
+  uint32_t ms = VOICE.durMs();
+  D.fillRect(128, 33, 240 - 128, 13, C_BG);
+  snprintf(buf, sizeof(buf), "%lu.%lus / %lus", (unsigned long)(ms / 1000), (unsigned long)((ms % 1000) / 100),
+           (unsigned long)(VoiceClient::MAX_MS / 1000));
+  put(238 - (int)strlen(buf) * 6, 35, buf, C_AMBER);
+  int lv = (int)VOICE.level();
+  for (int i = 0; i < 24; i++) {
+    bool on = (i * 16 / 24) < lv + 1 && lv > 0;
+    uint16_t c = on ? (i > 18 ? C_RED : (i > 12 ? C_AMBER : C_GRN)) : C_BAR;
+    D.fillRect(12 + i * 9, 72, 7, 12, c);
+  }
+  D.fillRect(0, 120, 240, 15, C_BAR);
+  snprintf(buf, sizeof(buf), "rec %lu.%lukB  %s  Enter:stop", (unsigned long)(VOICE.bytes() / 1000),
+           (unsigned long)((VOICE.bytes() % 1000) / 100), VOICE.viaWifi() ? "wifi" : "usb");
+  put(4, 123, buf, C_DIM, C_BAR);
+}
+
 static void draw() {
+  if (agentPhase == AgentPhase::Recording && recUiPainted && !gShotCanvas.getBuffer()) {
+    drawRecordingDynamic();
+    return;
+  }
   renderFrame();
   presentFrame();
 }
@@ -2170,8 +1999,9 @@ static void agentFinish(bool failed) {
 
 static void agentStartVoice() {
   agentMsg = "";
-  // STT config: explicit sttUrl wins, else derive from the chat URL in the
-  // bridge; an empty sttKey falls back to the chat API key.
+  // STT config: explicit sttUrl wins, else derive from the chat URL; an empty
+  // sttKey falls back to the chat API key. Transport is chosen in VOICE.start:
+  // WiFi when connected, else the USB-CDC host bridge.
   String sttUrl = LLM.sttUrl.length() ? LLM.sttUrl : LLM.url;
   String sttKey = LLM.sttKey.length() ? LLM.sttKey : LLM.key;
   String sttModel = LLM.sttModel.length() ? LLM.sttModel : String("whisper-1");
@@ -2183,8 +2013,8 @@ static void agentStartVoice() {
   }
   agentPhase = AgentPhase::Recording;
   dirtyAt = millis();
-  Serial.printf("[agent] voice start mode=%s stturl=%s sttmodel=%s\n", LLM.isMock() ? "mock" : "bridge", sttUrl.c_str(),
-                sttModel.c_str());
+  const char *tr = LLM.isMock() ? "mock" : (VOICE.viaWifi() ? "wifi" : "bridge");
+  Serial.printf("[agent] voice start mode=%s stturl=%s sttmodel=%s\n", tr, sttUrl.c_str(), sttModel.c_str());
 }
 
 static void agentStopVoice() {
@@ -2366,7 +2196,7 @@ static void handleAgentKeys() {
                       LLM.url.c_str(), LLM.model.c_str(), (unsigned)LLM.key.length(), LLM.sttUrl.c_str(),
                       LLM.sttModel.c_str(), (unsigned)LLM.sttKey.length(), LLM.modeText().c_str());
         agentPhase = AgentPhase::Input;
-        agentSel = 2;
+        agentSel = 3;
         agentMsg = "";
       } else {
         agentCfgEdit = true;
@@ -2386,6 +2216,97 @@ static void handleAgentKeys() {
     }
     if (newFlag(cur.esc, prev.esc)) {
       LLM.save();
+      agentPhase = AgentPhase::Input;
+      agentMsg = "";
+      dirtyAt = now;
+      return;
+    }
+    return;
+  }
+
+  if (agentPhase == AgentPhase::WifiConfig) {
+    if (wifiCfgEdit) {
+      String *f = nullptr;
+      int lim = 0;
+      switch (wifiCfgSel) {
+        case 0: f = &WIFI.ssid; lim = 32; break;
+        case 1: f = &WIFI.pass; lim = 63; break;
+        default: break;
+      }
+      if (newFlag(cur.enter, prev.enter)) {
+        if (wifiCfgSel == 1 && wifiBackup.length() > 0 && WIFI.pass.length() == 0) {
+          agentMsg = "Password required";
+          dirtyAt = now;
+          return;
+        }
+        agentMsg = "";
+        wifiCfgEdit = false;
+        dirtyAt = now;
+        return;
+      }
+      if (newFlag(cur.esc, prev.esc)) {  // cancel: restore pre-edit value
+        if (f) *f = wifiBackup;
+        wifiCfgEdit = false;
+        agentMsg = "";
+        dirtyAt = now;
+        return;
+      }
+      if (!f) {
+        wifiCfgEdit = false;
+        dirtyAt = now;
+        return;
+      }
+      if (newFlag(cur.backspace, prev.backspace)) {
+        if (f->length()) f->remove(f->length() - 1);
+        dirtyAt = now;
+        return;
+      }
+      for (char c : newChars()) {
+        if ((uint8_t)c >= 0x20 && (uint8_t)c < 0x7F && (int)f->length() < lim) *f += c;
+      }
+      dirtyAt = now;
+      return;
+    }
+    if (newHidKey(0x52) || newChar('w')) {
+      wifiCfgSel = (wifiCfgSel + 2) % 3;
+      agentMsg = "";
+      dirtyAt = now;
+      return;
+    }
+    if (newHidKey(0x51) || newChar('s')) {
+      wifiCfgSel = (wifiCfgSel + 1) % 3;
+      agentMsg = "";
+      dirtyAt = now;
+      return;
+    }
+    if (newFlag(cur.enter, prev.enter)) {
+      if (wifiCfgSel == 2) {
+        if (WIFI.ssid.length() == 0) {
+          WIFI.clearConfig();
+          Serial.println("[wifi] saved: disabled (empty SSID)");
+        } else {
+          bool ok = WIFI.connectAndSave(WIFI.ssid, WIFI.pass);
+          Serial.printf("[wifi] saved ssid=%s passlen=%u connect=%d state=%s\n", WIFI.ssid.c_str(),
+                        (unsigned)WIFI.pass.length(), ok ? 1 : 0, WIFI.statusText().c_str());
+        }
+        agentPhase = AgentPhase::Input;
+        agentSel = 4;
+        agentMsg = "";
+      } else {
+        wifiCfgEdit = true;
+        switch (wifiCfgSel) {
+          case 0: wifiBackup = WIFI.ssid; break;
+          case 1: wifiBackup = WIFI.pass; WIFI.pass = ""; break;  // password: always enter fresh
+          default: break;
+        }
+        agentMsg = "";
+      }
+      dirtyAt = now;
+      return;
+    }
+    if (newFlag(cur.esc, prev.esc)) {  // cancel: restore pre-enter values
+      WIFI.ssid = wifiCfgBackupSsid;
+      WIFI.pass = wifiCfgBackupPass;
       agentPhase = AgentPhase::Input;
       agentMsg = "";
       dirtyAt = now;
@@ -2421,13 +2342,13 @@ static void handleAgentKeys() {
       return;
     }
     if (newHidKey(0x52) || newChar('w')) {
-      agentSel = (agentSel + 3) % 4;
+      agentSel = (agentSel + 4) % 5;
       agentMsg = "";
       dirtyAt = now;
       return;
     }
     if (newHidKey(0x51) || newChar('s')) {
-      agentSel = (agentSel + 1) % 4;
+      agentSel = (agentSel + 1) % 5;
       agentMsg = "";
       dirtyAt = now;
       return;
@@ -2469,10 +2390,18 @@ static void handleAgentKeys() {
         agentPlanTask();
       } else if (agentSel == 2) {
         agentStartVoice();
-      } else {
+      } else if (agentSel == 3) {
         agentPhase = AgentPhase::Config;
         agentCfgSel = 0;
         agentCfgEdit = false;
+        agentMsg = "";
+        dirtyAt = now;
+      } else {
+        agentPhase = AgentPhase::WifiConfig;
+        wifiCfgSel = 0;
+        wifiCfgEdit = false;
+        wifiCfgBackupSsid = WIFI.ssid;
+        wifiCfgBackupPass = WIFI.pass;
         agentMsg = "";
         dirtyAt = now;
       }
@@ -3179,6 +3108,33 @@ static void vkPress(const String &specIn) {
 }
 
 static void dumpFrame() {
+#ifdef KEYCMD_NO_BACKBUF
+  // Direct-draw build: render one frame into a temporary 8-bit canvas so bench
+  // screenshots still work (allocated on demand, freed right after the dump).
+  M5Canvas *tmp = new M5Canvas(&M5Cardputer.Display);
+  if (!tmp) {
+    Serial.println("[fb] shot alloc failed");
+    return;
+  }
+  tmp->setColorDepth(8);
+  if (!tmp->createSprite(240, 135)) {
+    delete tmp;
+    Serial.println("[fb] shot sprite alloc failed");
+    return;
+  }
+  tmp->setTextWrap(false);
+  tmp->setTextSize(1);
+  LovyanGFX *save = gGfx;
+  gGfx = tmp;
+  drawContent();
+  gGfx = save;
+  Serial.printf("<<FBDUMP8 240 135 8\n");
+  Serial.write((const uint8_t *)tmp->getBuffer(), 240 * 135);
+  Serial.print("\n<<FBEND\n");
+  delete tmp;
+  dirtyAt = millis();
+  return;
+#else
   // The back buffer already holds (and diffs) the live frame; render once more
   // so the dump is current, then stream the 8-bit RGB332 canvas over serial.
   if (!gShotCanvas.getBuffer()) {
@@ -3190,6 +3146,7 @@ static void dumpFrame() {
   Serial.write((const uint8_t *)gShotCanvas.getBuffer(), 240 * 135);
   Serial.print("\n<<FBEND\n");
   dirtyAt = millis();
+#endif
 }
 
 static void handleKeys() {
@@ -3533,10 +3490,10 @@ static void handleSerialConsole() {
                       (unsigned)LLM.lastSummaryRaw.length(), LLM.lastError.c_str());
         break;
       case 'U':
-        Serial.printf("[llm] url=%s model=%s keylen=%u stturl=%s sttmodel=%s sttkeylen=%u mode=%s plans=%lu bridge=%lu\n",
+        Serial.printf("[llm] url=%s model=%s keylen=%u stturl=%s sttmodel=%s sttkeylen=%u mode=%s plans=%lu bridge=%lu wifi=%lu\n",
                       LLM.url.c_str(), LLM.model.c_str(), (unsigned)LLM.key.length(), LLM.sttUrl.c_str(),
                       LLM.sttModel.c_str(), (unsigned)LLM.sttKey.length(), LLM.modeText().c_str(),
-                      (unsigned long)LLM.planCalls, (unsigned long)LLM.bridgeCalls);
+                      (unsigned long)LLM.planCalls, (unsigned long)LLM.bridgeCalls, (unsigned long)LLM.wifiCalls);
         break;
       case 'W':  // write test LLM config to NVS (http endpoint via host bridge)
         LLM.url = "http://127.0.0.1:8080/v1/chat/completions";
@@ -3767,44 +3724,51 @@ static void handleSerialConsole() {
         if (spec == "shot") {
           dumpFrame();
         } else if (spec == "mem") {
-#if KEYCMD_SPIKE_WIFI
-          spikeMem("now");
-          spikeWifiStat();
-#else
-          Serial.println("[mem] wifi spike not compiled in");
-#endif
+          wifiMemLog("now");
+          wifiStatLog();
+        } else if (spec == "wifi" || spec == "wifi stat") {
+          wifiStatLog();
+          Serial.printf("[wifi] config ssid=%s passlen=%u configured=%d status=%s\n",
+                        WIFI.ssid.length() ? WIFI.ssid.c_str() : "(none)", (unsigned)WIFI.pass.length(),
+                        WIFI.configured() ? 1 : 0, WIFI.statusText().c_str());
+        } else if (spec == "wifi off") {
+          WIFI.disconnect();
+          wifiStatLog();
+        } else if (spec == "wifi join") {
+          bool ok = WIFI.connect(WIFI.ssid, WIFI.pass);
+          Serial.printf("[wifi] join ssid=%s -> %d\n", WIFI.ssid.length() ? WIFI.ssid.c_str() : "(none)", ok ? 1 : 0);
+        } else if (spec == "wifi clear") {
+          WIFI.clearConfig();
+          Serial.println("[wifi] config cleared");
+        } else if (spec.startsWith("wifi save ")) {
+          String a = spec.substring(10);
+          int sp = a.indexOf(' ');
+          String ssid = sp < 0 ? a : a.substring(0, sp);
+          String pass = sp < 0 ? String("") : a.substring(sp + 1);
+          bool ok = WIFI.connectAndSave(ssid, pass);
+          Serial.printf("[wifi] saved ssid=%s passlen=%u -> %d\n", WIFI.ssid.c_str(), (unsigned)WIFI.pass.length(),
+                        ok ? 1 : 0);
+        } else if (spec.startsWith("wifi tcp ")) {
+          String a = spec.substring(9);
+          int sp = a.indexOf(' ');
+          if (sp > 0) wifiTcpTest(a.substring(0, sp), a.substring(sp + 1).toInt());
+          else Serial.println("[tcp] usage: ~wifi tcp <ip> <port>");
+        } else if (spec.startsWith("wifi tls ")) {
+          String a = spec.substring(9);
+          int sp = a.indexOf(' ');
+          if (sp > 0) wifiTlsProbe(a.substring(0, sp), a.substring(sp + 1).toInt());
+          else Serial.println("[tls] usage: ~wifi tls <host> <port>");
         } else if (spec.startsWith("wifi ")) {
-#if KEYCMD_SPIKE_WIFI
           String w = spec.substring(5);
-          if (w == "off") {
-            spikeWifiStop();
-          } else if (w == "stat") {
-            spikeWifiStat();
-          } else if (w.startsWith("tcp ")) {
-            String a = w.substring(4);
-            int sp = a.indexOf(' ');
-            if (sp > 0) spikeTcpTest(a.substring(0, sp), a.substring(sp + 1).toInt());
-            else Serial.println("[spiketcp] usage: ~wifi tcp <ip> <port>");
-          } else if (w.startsWith("tls ")) {
-            String a = w.substring(4);
-            int sp = a.indexOf(' ');
-            if (sp > 0) spikeTlsTest(a.substring(0, sp), a.substring(sp + 1).toInt());
-            else Serial.println("[spiketls] usage: ~wifi tls <host> <port>");
-          } else if (w.startsWith("def ")) {
-            String a = w.substring(4);
-            int sp = a.indexOf(' ');
-            String ssid = sp < 0 ? a : a.substring(0, sp);
-            String pass = sp < 0 ? String("") : a.substring(sp + 1);
-            spikeWifiStart(ssid, pass, false);
-          } else {
-            int sp = w.indexOf(' ');
-            String ssid = sp < 0 ? w : w.substring(0, sp);
-            String pass = sp < 0 ? String("") : w.substring(sp + 1);
-            spikeWifiStart(ssid, pass, true);
-          }
-#else
-          Serial.println("[mem] wifi spike not compiled in");
-#endif
+          int sp = w.indexOf(' ');
+          String ssid = sp < 0 ? w : w.substring(0, sp);
+          String pass = sp < 0 ? String("") : w.substring(sp + 1);
+          bool ok = WIFI.connect(ssid, pass);  // runtime only, not saved to NVS
+          Serial.printf("[wifi] connect(ram) ssid=%s passlen=%u -> %d\n", ssid.c_str(), (unsigned)pass.length(),
+                        ok ? 1 : 0);
+        } else if (spec.startsWith("stturl ")) {  // bench: override STT URL in RAM only
+          LLM.sttUrl = spec.substring(7);
+          Serial.printf("[llm] stturl(ram)=%s\n", LLM.sttUrl.c_str());
         } else if (spec == "forget") {
           KM.forgetAllBonds();
           Serial.println("[km] bonds erased (bench)");
@@ -3895,9 +3859,7 @@ static void handleSerialConsole() {
 void setup() {
   Serial.setRxBufferSize(8192);  // bridge replies can exceed the default CDC RX buffer
   Serial.begin(115200);
-#if KEYCMD_SPIKE_WIFI
-  spikeMem("boot-pre-m5");
-#endif
+  wifiMemLog("boot-pre-m5");
   auto cfg = M5.config();
   M5Cardputer.begin(cfg, true);
   // M5GFX Cardputer/Cardputer-Adv panel spec is 135x240 with rotation_offset=1,
@@ -3909,11 +3871,9 @@ void setup() {
   Serial.printf("[fb] display %dx%d rot=%u\n", (int)D.width(), (int)D.height(), (unsigned)D.getRotation());
   M5Cardputer.Display.setBrightness(70);
   D.fillScreen(C_BG);
-#if KEYCMD_SPIKE_WIFI
-  spikeMem("after-m5");
-#endif
+  wifiMemLog("after-m5");
 #ifdef KEYCMD_NO_BACKBUF
-  Serial.println("[fb] back buffer disabled (spike: direct draw)");
+  Serial.println("[fb] back buffer disabled (direct draw)");
 #else
   gShotCanvas.setColorDepth(8);
   if (gShotCanvas.createSprite(240, 135)) {
@@ -3926,9 +3886,7 @@ void setup() {
 #endif
 
   KM.onReady = []() {
-#if KEYCMD_SPIKE_WIFI
-    spikeMem("ble-ready");
-#endif
+    wifiMemLog("ble-ready");
     st = KmStatus();
     memset(infoQState, 0, sizeof(infoQState));
     autoTried = true;
@@ -3964,11 +3922,10 @@ void setup() {
   if (!KM.begin()) {
     Serial.println("[km] BLE init failed");
   }
-#if KEYCMD_SPIKE_WIFI
-  spikeMem("after-ble-begin");
-#endif
+  wifiMemLog("after-ble-begin");
   Macros.begin();
   LLM.begin();
+  WIFI.begin();
   SSH.onData = [](const uint8_t *d, size_t n) {
     term.feed(d, n);
     dirtyAt = millis();
@@ -3985,9 +3942,7 @@ void setup() {
                 macroSelfTest.c_str(), (unsigned)Macros.files().size(), Macros.sdReady() ? 1 : 0);
   KM.startScan(8000);
   Serial.printf("[boot] heap=%u sd=%d\n", (unsigned)ESP.getFreeHeap(), Macros.sdReady() ? 1 : 0);
-#if KEYCMD_SPIKE_WIFI
-  spikeMem("boot-done");
-#endif
+  wifiMemLog("boot-done");
   dirtyAt = millis();
 }
 
@@ -4051,24 +4006,27 @@ void loop() {
   handleSerialConsole();
   handleKeys();
   SSH.loop();
+  WIFI.loop();
   Macros.pump(KM);
   agentTick();
   if (Macros.running()) dirtyAt = now;
 
   if ((now - lastDraw >= 120) || (dirtyAt && now - lastDraw >= 45)) {
     dirtyAt = 0;
+    uint32_t tDraw = millis();
     draw();
+    gDrawMs += millis() - tDraw;
     lastDraw = now;
   }
 
   static uint32_t lastBeat = 0;
   if (now - lastBeat >= 2000) {
     lastBeat = now;
-    Serial.printf("[hb] t=%lu st=%s devs=%u sel=%d heap=%u max=%u frames=%lu txerr=%lu push=%lu/%u f=%lu tot=%lu\n", (unsigned long)now,
+    Serial.printf("[hb] t=%lu st=%s devs=%u sel=%d heap=%u max=%u frames=%lu txerr=%lu push=%lu/%u f=%lu tot=%lu drawMs=%lu\n", (unsigned long)now,
                   KM.stateText(), (unsigned)KM.devices().size(), scanSel, (unsigned)ESP.getFreeHeap(),
                   (unsigned)ESP.getMaxAllocHeap(), (unsigned long)st.frames, (unsigned long)KM.errorCount(),
                   (unsigned long)gPushPixels, (unsigned)gPushRects, (unsigned long)gPushTotFrames,
-                  (unsigned long)gPushTotPx);
+                  (unsigned long)gPushTotPx, (unsigned long)gDrawMs);
   }
   delay(2);
 }
