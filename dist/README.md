@@ -1,0 +1,625 @@
+# KeyMod Companion — M5Stack Cardputer-Adv (M5Launcher app)
+
+Plain ESP32-S3 app `.bin` for bmorcelli M5Launcher (no custom partition table;
+fits Launcher's `app0` at 0x10000, size 0x150000). Built with PlatformIO
+(arduino-esp32 core 4.0.0 / NimBLE) in `../cardputer-keymod`.
+
+- `keymod-companion.bin` — 1,205,552 B, flashed from M5Launcher's microSD app
+  slot (static RAM 90,748 B / 27.7%; Flash 1,168,495 B / 89.1%).
+  sha256 `11d3163db70d2a6e118116c535786e42efbe68f26a91771a1ddf8799b8e9530c`.
+- `README.md` — this file.
+
+## Install
+Copy `keymod-companion.bin` to the microSD card used by M5Launcher and install /
+boot it from the Launcher menu (app slot). No factory merge binary needed.
+
+## Screens
+Tabs: **1** HID, **2** Macro, **3** Info, **4** SSH, **5** Agent.
+`Fn+Tab` toggles the menu ↔ HID passthrough. Top bar: link state, RSSI, USB,
+battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
+`SSH:handshake`, `SSH:auth`, `SSH:opening`, `SSH:CONNECTED`, `SSH:closed`,
+`SSH:no BLE-Eth`, `SSH:error`).
+
+## P0 — BLE / HID / status (verified on hardware 2026-12-25)
+- BLE central (NimBLE) against KeyMod GATT: service `0xFFF0`, write `0xFFF2`
+  (no-response), notify `0xFFF1`.
+- Scan → auto-connect: saved KeyMod first (NVS namespace `kmcomp`), else nearest
+  (RSSI-sorted list) once the 8 s scan completes. `w/s` select, `Enter` connect,
+  `R` rescan, `r` in scan idle = rescan.
+- Legacy pairing / bonding. The KeyMod unit on the bench uses the old default
+  passkey **000000**; newer firmware uses **666666**. The app tries the saved
+  PIN first and on an authentication failure automatically retries once with the
+  other value, then remembers the working one in NVS (`kmcomp/pin`). Bond is
+  stored both sides; later boots reconnect encrypted in ~2 s.
+- CH9329 frames over BLE: `57 AB 00 <cmd> <len> <payload> <sum8>`.
+  - `0x02` keyboard report (8 B), `0x03` media (`01`/`02`/`03`), `0x05` relative mouse (5 B)
+  - `0x01` info, `0x22 03` bond count, `0x23 00` ECM IP (`0xA3`, 21 B),
+    `0x23 03` ECM link, `0x24` NET_PING.
+  - **Note:** the Mac-attached KeyMod (<keymod-mac-1>) and the bench unit
+    (<keymod-mac-2>, fw v6) both answer tunnel/ECM commands with `D0`
+    (unsupported) — see P1.
+- HID passthrough: Cardputer keys → KeyMod. **Press the `G0` side button** to
+  toggle a latched mouse mode (`MOUSE LAYER` screen; press `G0` again to exit;
+  `Fn+Tab` to the menu also clears it). **Double-click `G0`** sends an absolute
+  mouse report (CH9329 cmd `0x04`) that snaps the pointer to the centre of the
+  target screen (`[hid] g0 double: abs centre ok|fail`) without changing the
+  mouse-mode latch. In mouse mode tilt the Cardputer to
+  move the pointer; **`Ctrl` = left click, `Opt` = right click**, and
+  `z/x/c` = left/right/middle plus `w/s` = wheel still work. (`Fn+Ctrl` is the
+  movement chord, so it does not click while latched; in the momentary layer
+  `Ctrl`/`Opt` stay modifiers/activator.) Alternatively hold `Fn+Ctrl` +
+  arrow keys (`; , . /`) — or `Opt` — for
+  a momentary mouse layer (the arrow keys are already on the Fn layer, so
+  `Opt+Fn+arrow` was an awkward 3-key chord; it still works as a fallback);
+  in the same layer the BMI270 gyroscope moves the pointer relatively —
+  **tilt the Cardputer** (landscape frame: yaw about the screen's vertical axis
+  `gy` = X, pitch about the device width axis `gx` = Y, twist around the screen
+  normal `gz` ignored; 2.5 °/s deadzone, 25 ms velocity smoothing, 14 px/°
+  default, first 120 ms of the chord ignored; **tilt direction tuned per user
+  feedback**: tilt right -> pointer right (reversed), tilt top edge towards
+  you -> pointer down (original); `~gyro inv x` / `inv y` toggle the opposite
+  per axis). In the momentary layer hold
+  `Opt` for `z/x/c` clicks and `w/s` wheel; in the G0-latched mouse mode
+  `Ctrl`/`Opt` are left/right click. Media keys in Info tab:
+  `- =` vol, `0` mute, `p` play/pause, `[ ]` prev/next, `k/j` brightness.
+- Info tab shows link/RSSI/USB/battery/FW, bond count, ECM IP and link state.
+
+## P0 — Macro engine (self-test passes; SD card replay pending)
+- `src/macros.*`: loads `/macros/*.txt` from microSD if mounted, else built-in
+  `hello` + `terminal`. Grammar in `src/macros.h`: `type`, `key <combo>`,
+  `down/up <mod>`, `delay <ms>`, `mouse move/click/down/up`, `wheel <n>`,
+  `media <name>`.
+- Self-test runs at boot: `[macro] selftest ok (ok atoms=19 badline=1 abort=1)`.
+- **SD card hardware blocker (2026-12-26):** no card is inserted on the bench and
+  no card/card reader is available on the host (`/Volumes` has none). Serial `S`
+  -> `sd=0 files=2` (built-in `hello`, `terminal`); serial `D` (`Macros.remount()`,
+  also `SD.end()` + `SPI.begin` + `SD.begin`) logs `GO_IDLE_STATE failed` /
+  `f_mount failed: (3) The physical drive cannot work` -> `sd=0`. Macro engine
+  self-test passes (`atoms=19 badline=1 abort=1`), and the `/macros/*.txt`
+  load/execute path is implemented (`MacroEngine::refresh()` + `startFile()`),
+  but real-card load and target-host typing from SD remain unverified until a
+  FAT32 card with `/macros/*.txt` is inserted; then press `D` (serial) or `L` in
+  the Macro tab.
+
+## P1 — SSH terminal over KeyMod BLE-Eth tunnel
+- Tunnel layer in `src/keymod.cpp`: `0x10` CONNECT (`0x90` resp → conn id /
+  status), `0x11` DATA `[flags,seq,conn_id,payload]` (FIRST 0x40 / MORE 0x80 /
+  count in low nibble, 180-byte fragments, ≤1440 B messages, write-with-response),
+  1600 B reassembly buffer → 4 KB ring for `tunnelRead()`, `0x91` ACK demux,
+  `0x12`/`0x92` disconnect, `0xD2` remote close. A `0xD0` reply while a tunnel
+  connect is pending is latched as `tunnelUnsupported()`.
+- SSH client `src/ssh.cpp` (singleton `SSH`): vendored **libssh2 1.11.1** on the
+  framework's **mbedTLS 4.1** (`lib/libssh2`, shim headers, `esp_random` RNG,
+  ECDH shared secret reimplemented via `mbedtls_ecp_mul`, 3DES disabled,
+  **password auth only**). Non-blocking state machine
+  `Idle → Connecting (tunnel 0x10) → Handshake → Auth → Opening (channel + PTY
+  40×15 xterm + shell) → Connected → Closed`, with `Unsupported` and `Error`
+  terminal states. libssh2 send/recv callbacks are wired directly to
+  `KM.tunnelSend()` / `KM.tunnelRead()` (recv returns `-EAGAIN` when the tunnel
+  is empty, 0 on EOF).
+- Terminal `src/term.cpp`: 40×15 cells at 6×8 px, VT100/ANSI subset (CR/LF/BS/
+  TAB, CSI A/B/C/D/G/d/H/f, J/K/L/M/P/@, scroll region, alt screen), UTF-8
+  box-drawing fallback.
+  - **Colours**: 16-entry ANSI palette (SGR 30-37 / 90-97 fg, 40-47 / 100-107
+    bg, 39/49 default, 0 reset, 22 normal, 7/27 inverse; bold 1 renders as the
+    bright fg). 256-colour (`38;5;n` / `48;5;n`) and truecolour
+    (`38;2;r;g;b`) are mapped to the nearest palette entry. DECSC/DECRC and
+    CSI s/u save/restore colours too.
+  - **Scrollback**: primary-screen lines that scroll off the top go into a
+    128-line ring buffer (`Terminal::SB_LINES`); the alternate screen (vim,
+    htop) never feeds history. In the terminal view `Opt+Up/Down` or
+    `Opt+w/s` scroll one line, `Opt+Left/Right` or `Opt+a/d` scroll one page,
+    `Opt+Enter` jumps back to the live screen; new output also snaps back. A
+    thin amber scrollbar is drawn on the right edge while scrolled back and
+    the cursor is hidden.
+  - **Opt mode toggle (`Fn+Opt`)**: scroll mode is ON by default (Opt is the
+    scroll modifier). `Fn+Opt` in the terminal view flips it to remote mode:
+    Opt+arrows/wasd no longer scroll, and Opt is forwarded to the shell as
+    the xterm Alt modifier (`Opt+Up/Down/Left/Right` -> `ESC[1;3A..D`,
+    `Opt+Enter` -> `ESC CR`, `Opt+Tab` -> `ESC TAB`, `Opt+BS` -> `ESC DEL`,
+    `Opt+<char>` -> `ESC <char>`). A short toast (`Opt: scroll` /
+    `Opt: remote`) confirms the toggle, the top bar shows `O>R` while in
+    remote mode, and the offline echo view is unaffected (its Opt scroll
+    always works). Mode resets to scroll on reboot.
+  - Self-test hooks: `term.viewChar(row,col)` / `term.viewAttr(row,col)`
+    return the visible cell respecting the scroll offset (packed attr =
+    fg | bg<<4, default 0x07).
+- SSH tab (`src/main.cpp`):
+  - Setup form: **Host / Port / User / Pass** (`w/s` select, `Enter` edit,
+    `c` connect, `o` local echo test). Host defaults to the ECM target from
+    `0x23 0x00` + 12, default `192.168.20.2:22 root`.
+  - **NVS persistence**: the form is saved to NVS namespace `kmcomp` (same
+    namespace as the pairing PIN) under `sshHost` / `sshPort` / `sshUser` /
+    `sshPass` whenever a field edit is confirmed with `Enter` and right
+    before connecting, and loaded at boot (`[ssh] prefs load ...` in the log).
+    A saved host marks the host as user-edited so the ECM default no longer
+    overwrites it. Values are validated on load (IPv4, port 1-65535, 1-40
+    chars). The password is stored in plain text in NVS (normal for ESP32
+    NVS); serial `Q` restores the defaults.
+  - Terminal view: live VT100 rendering; keys go to the shell (`Enter` → CR,
+    `BS` → 0x7F, `Tab`, `Esc`, arrows); `Ctrl+]` hides the view, keeps the
+    session; `Fn+\`` (Cardputer Esc) cancels/closes and returns.
+  - Connecting/handshake/auth/opening overlay with state text + animated dots.
+  - If KeyMod answers `0xD0`: explicit box **“SSH unavailable — KeyMod fw lacks
+    BLE-Eth tunnel (reply 0xD0). Update KeyMod firmware for SSH.”**, `o` still
+    offers the local echo test.
+  - **Local echo test** (no KeyMod needed): line editor in the terminal — printable
+    keys echo, `BS` deletes, `Enter` runs `help` / `status` / `clear` /
+    `echo <text>`, default echoes the line.
+- Boot self-test logs supported algorithms, e.g.
+  `[ssh] kex(12): ecdh-sha2-nistp256/384/521 diffie-hellman-group-exchange-sha256 group16/18-sha512 group14-sha256/sha1`,
+  `[ssh] hostkey(12): ecdsa-sha2-nistp256/384/521 rsa-sha2-512/256`,
+  `[ssh] crypt(8): chacha20-poly1305@openssh.com aes256/192/128-ctr aes*-cbc …`,
+  `[ssh] mac(11): hmac-sha2-256/512/sha1 …`, `[ssh] selftest ok init=0`.
+- **Verified on bench:** `0xD0` → `state=No BLE-Eth`, `unsupported=1`;
+  offline echo self-test `echo hi` + backspace → cursor `(2,7)`.
+- **Verified on bench (term, 2026-12-26):** serial `k` feeds an SGR test
+  pattern and dumps cell attributes: `rgybmcw` -> 01 02 03 04 05 06 07,
+  bold `RGYBMCW` -> 09 0A 0B 0C 0D 0E 0F, inverse `inv` -> 70, red bg `bg41`
+  -> 17, 256-colour 208 -> 09 (nearest bright red), truecolour 0;255;0 -> 02.
+  Serial `l` feeds 40 numbered lines: `hist=36`, scroll offsets 0 -> 5 -> 0 ->
+  10, top line when scrolled back `line 22`, live top `line 27`; the coloured
+  terminal rendered on screen for the rest of the session without a crash.
+- **Verified on bench (prefs, 2026-12-26):** serial `V` writes
+  `10.0.0.5:2222 bench` (passlen 5) -> reboot -> `[ssh] prefs load
+  host=10.0.0.5 port=2222 user=bench passlen=5 touched=1`; serial `Q` saves
+  defaults -> reboot -> `host=192.168.20.2 port=22 user=root passlen=0`.
+- **Verified on bench (Opt mode, 2026-12-26):** serial `M`/`j` round-trip
+  `optmode=scroll` -> `optmode=remote` -> `optmode=scroll`; offline scroll and
+  echo self-tests still pass after the change.
+- **Fixed during E2E bring-up (libssh2 mbedTLS 4.1 port, `lib/libssh2/src/mbedtls.c/.h`):**
+  * cipher direction was inverted (`encrypt=1` is the local/outbound cipher)
+    and every `crypt()` call reset the context (CTR counter / CBC chaining
+    restarted per block, PKCS#7 padding enabled) — now the cipher is one
+    continuous stream per connection with `MBEDTLS_PADDING_NONE`;
+  * mbedTLS 4.x rejects `mbedtls_md_setup(..., hmac=1)` (returns
+    `PSA_ERROR_INVALID_ARGUMENT`, surfaced as `LIBSSH2_ERROR_MAC_FAILURE -52`
+    on the first encrypted packet) — HMAC is now implemented in software
+    (RFC 2104 ipad/opad over two plain `mbedtls_md` contexts).
+- **Verified on bench — real E2E SSH over KeyMod BLE-Eth (2026-12-26 12:06):**
+  KeyMod `<keymod-mac-1>` (INFO features 0x0F) -> tunnel CONNECT
+  `192.168.11.2:2222` (Mac ECM side `en20` 192.168.11.2) -> response
+  `90 02 00 00` status 0 -> KEX with `tools/ssh_test_server.py` (paramiko,
+  password `bench`/`pw123`, port 2222):
+  `[ssh] handshake ok hostkey_sha256=39442ee1fb8020c7` (cipher `aes256-ctr`,
+  MAC `hmac-sha2-256`), `authenticated user=bench`, server log `auth
+  user='bench' pass-ok=True`, `channel request kind=session`, `pty term='xterm'
+  40x15`, `shell request`, `[ssh] shell open` / `state=Connected`.
+  Typed commands through the live channel with serial `=` helper:
+  server received `uname`, `echo hello tunnel`, `exit`; `rx=200 tx=24` after
+  two commands; on `exit` -> `[ssh] state=Closed err=remote closed (exit 0)`
+  `rx=214 tx=29`, `[tun] disconnect resp id=0 status=0x00`, `q` -> `open=0`;
+  server logged `connection closed`. UI/serial report states Connecting,
+  Connected, Closed, Error, Unsupported (`0xD0`) with clear messages.
+- Serial bench helpers added for this test: `H <host> <port> <user> [pass]`
+  writes SSH target prefs to NVS, `= <text>` types one line into the live SSH
+  channel (as if typed on the keyboard).
+
+## P2 — Agent panel (LLM planner + host bridge + mock simulator)
+- Chain: task -> LLM plan (structured JSON steps) -> user approval -> execute
+  over HID (type / macro) or SSH (ssh cmd; fails cleanly if not connected) or
+  NET_PING -> per-step status -> execution summary (+ LLM summary).
+- `src/llm.h/cpp`: OpenAI-compatible chat-completions client. NVS namespace
+  `kmcomp` keys `llmUrl` / `llmModel` / `llmKey` (persisted; verified across
+  reboot: serial `W` then reset -> boot logs `[llm] config url=... mode=bridge`).
+- Transport: the ESP32 WiFi stack does NOT fit the M5Launcher app partition
+  together with libssh2/mbedTLS (WiFi build measured 1,687,007 B vs the
+  1,310,720 B limit), so requests travel over USB-CDC serial to
+  `cardputer-keymod/tools/llm_bridge.py`:
+  `<<LLMREQ <id> <b64(url)> <b64(key)> <openai_request_json>` ->
+  `<<LLMRESP <id> OK|ERR <b64(response)>`. The host script performs the real
+  HTTP(S) POST (Bearer key) to any OpenAI-compatible endpoint. The firmware
+  calls `Serial.setRxBufferSize(8192)` so replies larger than the default
+  USB-CDC RX buffer are not dropped.
+- Mock mode (default `url=mock`, no credentials): builds a simulated
+  chat-completion JSON envelope locally and runs it through the same
+  chat-content extractor and step parser as a real reply (source `LLM mock`).
+- Agent UI: Input view has Task / Plan with LLM / LLM config rows (`w/s`,
+  `Enter`, `p` plan, `1-4` tabs). Config form edits API URL / Model / API Key
+  (`w/s` select, `Enter` edit, masked key, Save & back, NVS save on commit).
+  Plan view shows source (`LLM mock` / `LLM <model>` / `local fallback`) and up
+  to 8 steps (type / run / ssh / ping), plus the LLM plan title on the bottom
+  line when the reply provides one; approve with `Enter`/`y`, cancel with
+  `n`/Fn+`. Done/Error shows the last 4 steps, `Summary: N/M OK[, K failed
+  (reason)]` and the LLM summary line. On bridge/endpoint errors the planner
+  falls back to the local rule parser with source `local fallback` and logs
+  the LLM error. Planner schema: the prompt asks for
+  `{"title":"<short ASCII title>","steps":[...]}`; a bare JSON array (older
+  format) and a single step object are still accepted, with no title shown.
+  On Plan / Running / Done / Error, `v` opens the LLM reply viewer: wrapped
+  38x8 full-screen text with a readable `[plan] <title>` section and numbered
+  step lines (`1. type  "echo hello"`, `2. macro hello`, `3. ssh   uname -a`,
+  `4. ping  192.168.20.2`), then `[summary]` (raw summary reply) and
+  `[llm error]` (last error, red) sections, `w/s` or arrow keys scroll, Fn+`
+  (Esc) / `v` / `Enter` returns, footer shows the visible line range. The plan
+  JSON itself is never shown raw: a tolerant renderer reads `title` and each
+  step object (also on partially streamed JSON) and formats them as readable
+  lines; a legacy bare array renders `[plan]` + steps, and a non-JSON prose
+  reply falls back to showing that text. `LlmClient` keeps `lastPlanRaw` /
+  `lastPlanTitle` / `lastPlanLabels` / `lastSummaryRaw` and logs raw replies as
+  `[llm] raw plan|summary (N bytes): …` plus `[llm] plan title: …`; a new plan
+  clears the previous raw summary and error so the viewer never shows stale
+  text.
+  Live token streaming: the host bridge (`tools/llm_bridge.py` or the bench
+  harness) requests `"stream": true` from the OpenAI-compatible endpoint and
+  forwards each SSE content delta as `<<LLMTOK <id> <b64(text)>` before the
+  aggregated `<<LLMRESP <id> OK …>>`. While planning, the Agent tab shows a
+  live full-screen view (`Agent: planning...`, source on the right): the
+  same tolerant renderer turns the incoming JSON into `[plan] <title>` plus
+  step lines as the tokens arrive (partial strings/objects are shown as soon
+  as they are decodable), tail-following the last 8 lines with a blinking
+  cursor, footer `stream <N>B <chunks> tok` plus a spinner; until the first
+  renderable JSON arrives it shows `Waiting for first token...` / `Rendering
+  plan...`. Repaints are
+  throttled to ~20 Hz (`[agent] stream draw #n <bytes>`) and the final
+  `[agent] stream done: N draw(s), M token chunk(s), K raw bytes` is logged;
+  serial logs also show `[llm] first token after <ms> ms` and
+  `[llm] stream: N chunk(s), K bytes, first token in <ms> ms`. The view then
+  switches to the normal Plan page (parsed title + steps). Old bridges that
+  never emit `<<LLMTOK` still work (0 chunks, no live view); `llm_bridge.py
+  --no-stream` disables upstream streaming.
+- Verified over serial + local fake OpenAI-compatible endpoint (2026-12-26):
+  * Mock: `A` -> `[llm] plan ok via LLM mock: 3 step(s)` (type `llm mock ok`,
+    run `hello`, ping); `B` -> all 3 steps state=2, `done: Summary: 3/3 OK`,
+    `llm summary: Mock LLM summary: Summary: 3/3 OK`.
+  * Bridge HTTP: `W` (url `http://127.0.0.1:8080/v1/chat/completions`, model
+    `bench-model`, key `sk-bench`) -> `A` emitted `<<LLMREQ`, harness POSTed to
+    the local OpenAI-compatible HTTP stub -> `[llm] plan ok via LLM
+    bench-model: 3 step(s)` (type `bridge http ok`, run `hello`, ping); `B`
+    executed all 3 steps and the summary call returned `Bridge HTTP summary:
+    3 steps completed.`; stub logged 2 requests with `Bearer sk-bench` and
+    `model=bench-model`.
+  * Error path: HTTP 401 -> `LLM plan failed: HTTP 401: simulated auth failure
+    -> local fallback`, plan generated via local rules.
+  * `tools/llm_bridge.py` self-tested via pty in `--mock` and real-HTTP modes.
+- Agent `ssh <cmd>` step: writes the command to an already connected SSH shell
+  (same `SSH.write` path verified with serial `=` in the E2E test above);
+  fails cleanly with `SSH not connected` when no session is up.
+- Usage: `python3 cardputer-keymod/tools/llm_bridge.py --port
+  /dev/cu.usbmodem21101` (real HTTP) or add `--mock`; on the Cardputer open
+  Agent -> LLM config, set API URL (`http(s)://.../v1/chat/completions`), Model,
+  API Key (or keep `mock` for local simulation), Save & back, then Plan.
+- Pending: real external LLM endpoint credentials (none on bench) and physical
+  keyboard interaction on the Agent/Config screens.
+
+## Serial bench console (Cardputer USB-C, 115200)
+`i` info/bonds/ECM · `a` tap 'a' · `f` tap F20 · `v/d` vol± · `p` play/pause ·
+`m` mouse +60 px · `b` run built-in `hello` · `c` connect to the unnamed FFF0
+device · `N` connect to the named FFF0 device (fw v6 board) · `R`
+disconnect+rescan · `e` ECM IP + link · `n` NET_PING x2 · `t` open tunnel
+`192.168.20.2:22` · `x` close tunnel · `q` dump tunnel state · `h` SSH connect
+from UI state · `o` offline terminal · `y` offline echo/backspace self-test ·
+`j` SSH state · `H <host> <port> <user> [pass]` set SSH target prefs · `=` type
+one line into the live SSH session · `S` dump SD status + macro list · `D` remount SD card ·
+`L` reload SD macros (Macro tab) · `P` dump SSH form prefs · `V` write test
+prefs to NVS · `Q` reset prefs to defaults · `k` terminal colour test (SGR
+attr dump) · `l` scrollback self-test (40 lines + scroll/snap) · `M` toggle
+Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
+`A` plan `llm mock ok` via LLM · `G` plan `llm demo` via LLM ·
+`E` plan `ssh connectivity check` (mock adds an ssh step) · `B` approve plan ·
+`g` dump Agent state (phase/src/msg/summary/steps) ·
+`U` dump LLM config (url/model/keylen/mode/plans/bridge) ·
+`W` write test bridge config to NVS · `Y` reset LLM config to mock defaults ·
+`~forget` erase the stored Cardputer↔KeyMod BLE bonds (bench, also `~shot`,
+`~g0`, `~imu`, `~gyro <gx> <gy> <gz>`, `~gyro off|sens|inv`, `~<key>`).
+
+## Verified on the bench (2026-12-25 → 2026-12-28)
+- Boot → scan finds KeyMod `<keymod-mac-1>` (-58 dBm, attached to the Mac as USB
+  "Openterface Target") and a farther `<keymod-mac-2>` (-75 dBm).
+- Pair/bond `auth complete ok=1`, GATT `tx=1 rx=1`, MTU 60, write-no-response.
+- HID to the Mac via the near KeyMod: keyboard macro typed `Hello from KeyMod
+  Companion!` + Enter into TextEdit; relative mouse moved the cursor
+  x 877 → 1033.95; media vol+ 11 → 13.
+- 2026-12-26 final build: heap ~170 KB at boot, KeyMod ready rssi -59..-57
+  mtu 60; libssh2/macro self-tests ok; offline echo self-test ok; Agent mock
+  plan 3 steps ok.
+- 2026-12-26 12:06-12:11 final: Flash 1,140,823 B (87.0%), RAM 57,148 B
+  (17.4%); dist binary 1,176,480 B sha256
+  `388f56f5a608ce2297c1b2a9a209a8f4141f397bbf81960de129eec65bbd011f`.
+  Real BLE-Eth SSH E2E passed (see P1 section); tunnel raw probe `t` still
+  returns the OpenSSH banner.
+- 2026-12-26 P2 + SD probes: LLM mock plan -> approve -> 3/3 OK -> summary;
+  bridge HTTP plan -> approve -> 3/3 OK -> summary (fake OpenAI stub saw
+  Bearer/model); HTTP 401 -> local fallback; LLM config NVS round-trip across
+  reset; SD `S` `sd=0 files=2`, `D` remount `GO_IDLE_STATE failed` (no card);
+  named KeyMod `<keymod-mac-2>` picked with `N`: auth ok, bond ok, rssi -73,
+  `A2 00 00`, `E3 len=1 E5`, `A3 len=1 00`, tunnel connect fails + link lost ->
+  also lacks BLE-Eth (firmware v6 board), so real SSH remains blocked.
+
+- 2026-12-28: display fix — M5GFX Cardputer-Adv panel spec is 135x240 with
+  `rotation_offset=1`, so `setRotation(1)` produced a portrait 135x240 frame
+  while the UI draws at 240x135. Firmware now picks rotation 0 (or 2 if needed)
+  so `D.width()xheight()` is `240x135`; boot log prints
+  `[fb] display 240x135 rot=0`. HID passthrough footer shortened to fit 240 px.
+- 2026-12-28: libssh2 reconnect fix — `_LIBSSH2_SESSION` was 80,736 B because
+  `transportpacket` embedded two 35 KB buffers and an 8 KB banner; the struct
+  is now 3,064 B with `buf`/`outbuf` allocated/freed separately in
+  `session_init_ex()` / `session_free()`. Reconnect after a closed session now
+  works (heap ~136 KB, max block ~75 KB).
+- 2026-12-28: real sshd + real LLM Agent E2E on device — real
+  OpenSSH sshd via host relay `tools/tcp_relay.py 2223 <sshd-host> 22`
+  (relay upstream socket must use `settimeout(None)`, otherwise idle sessions
+  drop after 5 s). Real external LLM gateway `http://<gateway-host>/v1/chat/completions`
+  (`deepseek`): plan 3 steps -> approve -> SSH steps create files on
+  Fedora + HID step -> `Summary: 3/3 OK`, second LLM call writes the summary.
+  UI walkthrough with injected key events covered form validation, password
+  masking, offline echo, live terminal scrollback, `Opt` mode toast, exit
+  overlay, auth failure, Info query feedback, Agent config required-field
+  errors, and the Agent error path.
+- 2026-12-28: differential frame refresh (no more full-screen repaint every
+  120 ms) — every frame is rendered into the persistent 8-bit RGB332 back
+  buffer (`gShotCanvas`, 32.4 kB) and diffed against a 32.4 kB shadow copy of
+  the last frame sent to the panel (`gShadow`, static BSS, no heap cost).
+  Only dirty 8x8 tiles are pushed: dirty tiles per tile row are merged into one
+  clipped `pushSprite` region; a change covering >=55% of tiles (tab switch)
+  falls back to a single full-frame push; if nothing changed the panel is not
+  touched at all. Boot log: `[fb] back buffer 8bit 32400 bytes, shadow 32400
+  bytes`; heartbeat now ends with `push=<px>/<rects> f=<frames> tot=<px>`.
+  Measured on device: idle HID passthrough `push=0/0` (0 px vs 32,400 px every
+  120 ms before, only rare ~128 px status ticks), tab switch `push=32400/1`,
+  macro selection move `~7,936 px` in 3 partial frames, HID key press
+  `~384 px`, terminal cursor blink `128 px` (5 frames / 640 px per 2 s) with
+  stable heap 104,804 B over a 10 s soak. `~shot` now dumps the same back
+  buffer that drives the panel (identical canvas screenshots).
+- 2026-12-28: mouse-move chord changed to `Fn+Ctrl+arrows` (user request: the
+  old `Opt+Fn+arrows` move chord was hard to press together because arrows sit
+  on the Cardputer Fn layer). `handleHidPassthrough` now enters the mouse
+  layer on `cur.opt || (cur.fn && cur.ctrl)`; clicks (`z/x/c`) and wheel
+  (`w/s`) remain on `Opt`, and the old `Opt+Fn+arrows` chord still works.
+  HID help text and MOUSE LAYER screen updated. Bench injection verified with
+  serial logs `[hid] mouse layer on (fn+ctrl)` / `off` for `fn+ctrl+up`,
+  `fn+ctrl+right`, `fn+ctrl+down` (screen showed `TX mouse`), `fn+ctrl` alone;
+  `fn+up` and `ctrl+c` stay normal keyboard reports (no mouse layer), while
+  `opt+z` still enters the mouse layer as `(opt)`.
+- 2026-12-28: gyroscope relative mouse move added (Cardputer-Adv BMI270 via
+  `M5.Imu.getGyro`). Active only while the mouse layer is held (`Opt` or
+  `Fn+Ctrl`); yaw `gz` drives X, pitch `gx` drives Y, roll `gy` ignored;
+  2.5 °/s deadzone with soft subtraction, 14 px/° default (NVS `gSens`),
+  inverted-axis flags `gInvX`/`gInvY`, 20 ms emit cadence matching arrow moves,
+  sub-pixel residue carried across frames, first 120 ms after entering the
+  layer ignored, ±110 px clamp per report. Boot log `[imu] enabled=1 type=6
+  gyro-sens=14.0 invx=0 invy=0` (type 6 = BMI270). Bench: added `~imu` probe
+  and `~gyro` tuning (`~gyro <gx> <gy> <gz>` injects rates, `off`, `sens N`,
+  `inv x|y`), plus `~<spec>*<ms>` hold syntax (`~fn+ctrl*1500`). Results with
+  injected rates (1.5 s hold, 14 px/°): yaw +100 °/s -> `moved=(-1861,0)` in
+  60 reports (~1.38 s × 97.5 °/s × 14), yaw -100 -> `(+1852,0)`, pitch
+  gx+50 -> `(0,+906)` (down), gx-50 -> `(0,-904)` (up), roll 80 °/s -> 0,
+  yaw 2 °/s (inside deadzone) -> 0; arrows still move (`fn+ctrl+right*500`
+  -> +220 px). `~gyro sens 20` gave 31 reports / -1320 px for a 0.8 s yaw
+  +100 hold; inv flags flipped the sign as expected; NVS round-trip verified
+  across reboot (sens 18/invx 1 restored, then back to 14/0). Real IMU path
+  (inject off) read live BMI270 gyro/accel while the unit was moved and
+  produced matching relative deltas; at rest gyro is within ±0.5 °/s and the
+  pointer does not drift. Idle heap steady at 102,368 B.
+- 2026-12-28: gyro horizontal axis fixed. User feedback: left/right movement
+  was not smooth because X was driven by `gz` (twist around the screen normal)
+  instead of the landscape screen's vertical axis. Now `rx = -gy` (turning the
+  device right, negative gy -> pointer right), `ry = +gx`, `gz` ignored; added
+  a 25 ms exponential low-pass on pointer velocity (`gyroSmoothTau`) to remove
+  hand jitter between 20 ms reports. Re-verified with injected rates: gy +100
+  °/s 1.5 s -> `moved=(-1695,0)` in 56 reports, gy -100 -> `(+1883,0)`, gz +100
+  -> `(0,0)`, gx +50 -> `(0,+916)`, 0.3 s tap -> `(-230,0)` (smoothed ramp),
+  diagonal gx+50/gy-100 -> `(+918,+447)`,   real IMU at rest -> no drift.
+- 2026-12-28: G0 side button (BtnA / GPIO0) toggles a latched mouse mode:
+  press once to enter mouse layer (tilt + `z/x/c` clicks + `w/s` wheel, no
+  chord needed), press again to exit; cleared on Fn+Tab menu switch and on BLE
+  link loss. Fn+Ctrl/Opt momentary mouse layer kept as before. On-screen hints
+  updated (`G0: mouse mode` on HID page, `G0 : exit mouse mode` + `tilt device
+  : gyro move` in mouse layer). Bench hook `~g0` simulates a G0 press; verified
+  toggle on/off logs, gyro moved=(-2753,0) in 90 reports while latched,
+  click `z` -> `buttons L:1`, toggle off -> moved unchanged (0), typing works
+  again, `fn+ctrl` hold still moves (+918 px), Fn+Tab clears the latch.
+- 2026-12-28: mouse-mode clicks moved to Ctrl/Opt (user request): in the
+  G0-latched mouse mode `Ctrl` = left click and `Opt` = right click, with
+  `z/x/c` kept as fallback and `Fn+Ctrl` (movement chord) not clicking.
+  Verified via injected keys + `MOUSE LAYER` screenshots: `~ctrl*` ->
+  `buttons L:1 R:0 M:0`, `~opt*` -> `L:0 R:1 M:0`, `~fn+ctrl*` -> `L:0 R:0 M:0`,
+  `~z*` still `L:1`; momentary `~opt*` layer shows `L:0 R:0 M:0` (activator,
+  not a click); after exiting, typing resumes. On-screen hints updated
+  (`G0 mode: Ctrl=L Opt=R click` on HID page, `Ctrl:L Opt:R | z/x/c | w/s` in
+  mouse layer).
+- 2026-12-28: tilt direction reversed (user request): default gyro signs flipped
+  so positive `gy` -> pointer right and positive `gx` -> pointer up; per-axis
+  `~gyro inv x` / `inv y` still toggle relative to this default. Verified with
+  injected rates: gy +100 °/s 1.5 s -> `moved=(+1538,0)` (right), gy -100 ->
+  `(-1880,0)` (left), gx +50 -> `(0,-916)` (up), gx -50 -> `(0,+917)` (down);
+  device NVS `invx=0 invy=0`, real IMU at rest still no drift.
+- 2026-12-28: vertical tilt flipped back (user: "上下方向要反过来，左右不动"):
+  horizontal kept reversed (positive `gy` -> pointer right), vertical restored
+  to positive `gx` -> pointer down. Verified with injected rates: gy +100 °/s
+  1.5 s -> `(+1272,0)` (right), gy -100 -> `(-1856,0)` (left), gx +50 ->
+  `(0,+903)` (down), gx -50 -> `(0,-917)` (up).
+- 2026-12-28: G0 double-click = absolute mouse centre (user request): 320 ms
+  single/double window; single click still toggles mouse mode after the window,
+  double click calls `KM.sendMouseAbs(0, 2048, 2048, 0)` (CH9329 `0x04`,
+  payload `[0x02, buttons, xL, xH, yL, yH, wheel, 0x00]`; KeyMod
+  `Mouse_HandleAbsoluteData` maps 0..4095 -> HID 0..32767) and never changes the
+  latch. Hints updated (`G0: mouse mode | 2xG0: centre` on HID page,
+  `G0: exit | 2xG0: centre` in mouse layer). Flashed `ab6b5a15…` on hardware
+  and verified via bench `~g0`: single -> `mouse mode on/off (g0)` with
+  `mouse layer on/off`; double while OFF -> `[hid] g0 double: abs centre ok`
+  and mode stays OFF; double while ON -> `abs centre ok` and mode stays ON;
+  two singles 550 ms apart -> on then off; heap 103,768 B stable, txerr flat.
+  **End-to-end pointer jump does not work on the current bench — root cause
+  found (2026-12-28 15:40, after user reported the double-click failed):** raw
+  BLE notifications (`4` on the bench console) show KeyMod
+  `<keymod-mac-1>` answers every HID frame with `57 AB 00 D0 00 D2`
+  (BLE-Eth generic "unknown command"), including keyboard `0x02`
+  (2 replies per key press), relative mouse `0x05` (one per gyro report, 27
+  for 37 reports) and absolute mouse `0x04` (1 reply). So this KeyMod unit's
+  firmware has no CH9329-over-BLE HID routing at all — even plain typing does
+  not reach the host, and the double-click abs-centre feature is not the
+  cause. Consistent with an older firmware: INFO features `0x0F` (current
+  source replies `0x1F` incl. ICMP ping), work-mode `0x30` answers `err`
+  (`wm: unsupported`), and only BLE-Eth INFO/PING/tunnel work. HID passthrough
+  and abs-centre need a KeyMod firmware that routes CH9329 cmds from FFF2 to
+  the HID handler (a KeyMod firmware build that includes
+  `Peripheral_IsCh9329CommandByte`).
+  Also noted: the Cardputer's USB-Serial/JTAG CDC twice stopped enumerating on
+  the Mac for ~1 min and came back by itself (firmware kept running, uptime
+  continuous, BLE link stayed `ready`).
+- 2026-12-28 16:30: KeyMod `<keymod-mac-1>` reflashed in ISP mode with the
+  newest KeyMod firmware build (271,560 B,
+  sha256 `e485a6fbbca5817bb5e8947a599a4bc2f50fd5bd95c519d4a3e39ea7e1b3d3f5`;
+  CH32 UID `<keymod-uid>`, `wchisp flash` verify OK). After reset it
+  enumerated as `Openterface Target` `1a86:fe00` and was still in stored USB
+  mode 4 (ECM); read via macOS HID feature report `0x30` (`/tmp/kmhid/kmhid
+  read` → `30 00 08 04 04 01 00 00 fe 01…`), switched to CDC-NCM with
+  `write 8` + `reboot` → `30 00 08 08 08 01 …` (compiled/active/stored = 8).
+  macOS then shows IF0–3 HID (kbd, rel mouse, abs mouse, vendor), IF4/5
+  `AppleUSBNCMControl`/`AppleUSBNCMData`, `en20 = 192.168.20.2/24`,
+  `ping 192.168.20.5` 2/2. Over BLE the new firmware reports `fw=6 board=3
+  usb=1`, INFO features `0x1F`, `ver=3`, and no `D0` replies appear any more.
+- Cardputer↔KeyMod pairing after the reflash: the new KeyMod firmware uses
+  bonded Display-Only+MITM pairing with default PIN 666666 (`ble_pair_config.h`),
+  so the old stored PIN 000000 failed (`confirm value mismatch`, SMP 0x04,
+  disconnect 0x16). Added bench hook `~forget` (calls `KM.forgetAllBonds()` /
+  `BLE.getSecurity().deleteAllBonds()`, flashed in `316d630f…`); after a
+  hardware reset pairing retried with PIN 666666 and reached `[probe] dev=… 
+  st=ready fw=6 board=3 usb=1`.
+- End-to-end HID now works on the Mac with the new KeyMod firmware: with mouse
+  mode ON, `~gyro 0 100 0` for 1.5 s moved the macOS cursor from 12,662 to
+  1799,662 (relative mouse `0x05`), and with mouse mode OFF typing `~h ~i
+  ~enter` into a focus test window produced `hi` (keyboard `0x02`). While
+  mouse mode (G0) is ON the Cardputer intentionally consumes letter keys for
+  mouse clicks/wheel, so typing only works with mouse mode OFF.
+- Absolute mouse centre on macOS: double-click G0 still logs `[hid] g0 double:
+  abs centre ok` and KeyMod queues the 6-byte report on EP3, but the macOS
+  cursor does not jump (stays at its position; only a ~3 px relative drift was
+  observed). KeyMod's `AbsMouseRepDesc` is Generic Desktop Mouse with absolute
+  X/Y, which its own descriptor comment lists as working on Windows/iOS only;
+  macOS HID does not move the pointer from absolute mouse reports, so the
+  double-click-centre feature cannot move the cursor on a macOS host (it
+  remains valid for Windows/Linux hosts).
+- 2026-12-28 16:40: fixed `libssh2 session alloc failed` on SSH connect. The
+  reconnect refactor allocated two 35 KB packet buffers per session (plus the
+  3,064 B session), i.e. ~73 KB contiguous, but with the runtime heap at
+  `free=103,404 maxblock=61,428` the second 35 KB allocation failed. Lowered
+  `MAX_SSH_PACKET_LEN` to 16,384 (both `buf`/`outbuf` are now 16 KB) and the
+  channel-open call advertises an 8 KB max packet (`libssh2_channel_open_ex(…,
+  LIBSSH2_CHANNEL_WINDOW_DEFAULT, 8192, NULL, 0)`) so OpenSSH splits channel
+  data accordingly. Added serial log `[ssh] session_init ok|failed: free=…
+  maxblock=…`. Flashed `77de0612…` and verified via UI key injection on the SSH
+  tab (Host 192.168.20.2:22, user <user>, stored password preserved):
+  log `session_init ok: free=103404 maxblock=61428` → `handshake ok` →
+  `authenticated user=<user>` → `shell open` → `state=Connected`; typed
+  `echo ok-hello` over serial and the terminal showed `ok-hello`, rx=2476
+  tx=24. Note: after reflashing the Cardputer, an existing bond record can go
+  stale (connect stalls 15 s then `disconnected reason=0x16`); `~forget` + a
+  hardware reset re-pairs cleanly with the stored PIN 666666.
+- 2026-12-28 16:50: Agent raw LLM reply viewer (user request: "我用Agent时，是否
+  可以显示llm的返回？"): `v` on Plan / Running / Done / Error opens a full-screen
+  wrapped view of the last LLM reply (`[plan]` raw JSON plan content,
+  `[summary]` raw summary content, `[llm error]` last error message in red),
+  `w/s` scroll, Fn+` (Esc) / `v` / `Enter` back, footer line-range indicator.
+  `LlmClient` now stores `lastPlanRaw` / `lastSummaryRaw`, logs
+  `[llm] raw plan|summary (N bytes): …`, and `plan()` clears the previous raw
+  summary so errors do not show stale text. Bench `g` also prints
+  `[agent] raw plan=… summary=… err='…'`. Flashed `d1c5b97b…` and verified on
+  device against the real gateway (`deepseek`): plan reply
+  `[{"action":"ping"}]` shown under `[plan]`; after execution the viewer showed
+  `[summary]` `Task 'llm mock ok' succeeded: 1/1 OK, NET_PING 192.168.20.2 OK.`;
+  a simulated HTTP 401 from the bench bridge showed only `[llm error] HTTP 401:
+  bench simulated auth failure` with source `local fallback` (no stale summary).
+  Screenshots of Plan, raw plan, Done, raw plan+summary and error views checked.
+- 2026-12-28 16:55: More elegant plans (user request: "plan返回的
+  [{"action":"ping"}]，是否可以改得更优雅？"): the planner prompt now asks for
+  `{"title":"<short ASCII title>","steps":[...]}`; the parser accepts that
+  object, the legacy bare array and a single step object. Plan view shows the
+  title on its bottom line (`title='…'` in serial logs and bench `g`), and the
+  `v` viewer renders `[plan] <title>` + numbered step labels before
+  `[plan json]` with the raw reply. Flashed `e4f5bb5e…` and verified on device:
+  real gateway (`deepseek`) returned
+  `{"title":"LLM mock ok verification","steps":[{"action":"run","name":"hello"},
+  {"action":"type","text":"llm mock ok"}]}` (117 B), Plan screen showed
+  `LLM mock ok verification` and the viewer showed `[plan] LLM mock ok
+  verification` / `1. Macro: hello` / `2. HID type: llm mock ok` / `[plan json]`
+  + wrapped JSON; a fake bridge reply `[{"action":"ping"}]` (legacy array)
+  still parsed, showed `source: …` instead of a title, and rendered
+  `[plan]` / `1. NET_PING 192.168.20.2` / `[plan json]` / `[{"action":"ping"}]`.
+- 2026-12-28 17:05: Live token streaming while planning (user request:
+  "planing时，能否实时显示返回的token？"): bridge protocol gained
+  `<<LLMTOK <id> <b64(delta)>>` lines (upstream SSE `stream: true`, aggregated
+  `<<LLMRESP` unchanged); firmware adds `AgentPhase::Planning` and a live
+  wrapped tail-follow view; `tools/llm_bridge.py` and `tools/cardputer_bench.py`
+  both stream upstream SSE (aggregated synthetic completion returned as before;
+  non-SSE endpoints fall back to a buffered reply). Flashed `9d6c97fc…` and
+  verified on device against the real gateway `deepseek`:
+  `[llm] first token after 830 ms`, `[llm] stream: 39 chunk(s), 128 bytes`,
+  `[agent] stream draw #1..#3` (2 → 27 → 60 bytes) then Plan page
+  `Mock LLM OK check` with 3 steps; a slow simulated stream (4-byte chunks
+  every 120 ms) produced 13 progressive draws (4 → 51 bytes) and a ping-only
+  plan that ran (`1/1 OK`) with its summary also streamed (9 chunks, 59 B);
+  a legacy non-streaming reply (`[{"action":"ping"}]` with no `<<LLMTOK`)
+  parsed normally with `0 token chunk(s)`. Streaming layouts (waiting / live /
+  wrapped JSON / cursor) were screenshot-checked via a temporary preview hook
+  that was removed before the final build.
+- 2026-12-28 17:20: Render plan JSON instead of showing raw JSON (user
+  request: "请render json的内容，不要显示raw json"): `v` viewer drops the
+  `[plan json]` dump and shows rendered `[plan] <title>` + step lines
+  (`1. type  "…"`, `2. macro …`, `3. ssh   …`, `4. ping  192.168.20.2`);
+  the live planning view renders the streaming JSON the same way (partial
+  title/strings/objects appear as soon as decodable, cursor on last line)
+  instead of tailing raw tokens. Implemented with tolerant readers
+  (`jsonReadStrTol`, `jsonKeyStrTol`, `planStepLines`,
+  `planJsonRenderLines`) in `src/main.cpp`; legacy arrays render `[plan]` +
+  steps, non-JSON prose falls back to plain text, malformed JSON still shows
+  `[llm error]`. Flashed `11d3163d…` (1,205,552 B, RAM 90,748 B / 27.7%,
+  Flash 1,168,495 B / 89.1%). Verified on device: fake slow stream (5-byte
+  chunks × 36) → 36 progressive draws, Plan page `Wi-Fi reconnect check`,
+  `v` view `[plan] Wi-Fi reconnect check` / `1. type "echo hello from
+  cardputer"` / `2. macro hello` / `3. ssh uname -a` / `4. ping
+  192.168.20.2` (no raw JSON); live partial snapshots via temporary preview
+  hook (removed before final build) showed `[plan] Wi-Fi rec` → `[plan]
+  Wi-Fi reconnect check` + `1. type "echo hel"` → `… 2. macro hel_`;
+  legacy array view `[plan]` / `1. ping 192.168.20.2` / `2. ssh uptime -p`;
+  prose reply view `[plan] Sorry, I cannot turn that into a plan.` +
+  `[llm error] Plan is not a JSON array`; real gateway
+  `deepseek` streamed 26 chunks / 81 B (3 draws) →
+  `{"title":"LLM Mock OK","steps":[{"action":"type","text":"ok"},
+  {"action":"ping"}]}` rendered as `[plan] LLM Mock OK` / `1. type "ok"` /
+  `2. ping 192.168.20.2`.
+- SD hardware blocker unchanged: no microSD card is present (`sd=0`,
+  `GO_IDLE_STATE failed`, `f_mount failed (3)`), so `/macros/*.txt` on a real
+  card cannot be exercised on this bench.
+
+## Known gaps / pending hardware verification
+- G0 double-click absolute-mouse centre does not move the cursor when KeyMod is
+  attached to a macOS host (macOS ignores absolute Generic Desktop mouse
+  reports; KeyMod's abs descriptor targets Windows/iOS). Relative mouse and
+  keyboard work on macOS with KeyMod firmware `fw=6` (features `0x1F`).
+- VNC/RDP probes were briefly added by a mis-sent request and fully reverted
+  (net test sources removed, tab bar back to 5 tabs; post-revert build was
+  byte-identical to the pre-request firmware).
+- Real SSH over BLE-Eth is proven end-to-end through KeyMod tunnel against a
+  real Fedora `OpenSSH_10.0` sshd (relayed via `tools/tcp_relay.py` from the
+  Mac, because the ECM link only reaches 192.168.11.2) with password auth,
+  PTY/shell, command I/O, clean exit and reconnect. Keyboard/UI checks used
+  injected `KeysState` events over the firmware's serial key command, not
+  finger presses on the physical keys.
+- Real FAT32 microSD `/macros/*.txt` load/replay — BLOCKED by missing hardware:
+  no card is inserted (`sd=0`, remount logs `GO_IDLE_STATE failed`) and no card
+  or reader is available on the host; macro engine self-test and built-in
+  macros work.
+- UI walkthrough verified via firmware key injection; a hands-on check with
+  finger presses on the physical Cardputer keyboard is still worth doing.
+- Gyro mouse: real BMI270 detected and read live (`type=6`, at-rest gyro
+  within ±0.5 °/s, accel 0.99 g on Z when flat), and motion/direction/scale
+  were verified by injecting rates into the same integration path. Sign
+  mapping (landscape yaw `gy` -> X, pitch `gx` -> Y, twist `gz` ignored)
+  matches the Cardputer-Adv landscape orientation; **tilt direction was tuned
+  per user feedback** (default now: positive gy -> pointer right, positive gx
+  -> pointer down). If a physical tilt still moves the pointer the
+  wrong way on one axis, flip it with serial `~gyro inv x` / `~gyro inv y`
+  (persisted in NVS, no rebuild needed). Sensitivity:
+  `~gyro sens <1-100 px/deg>` (default 14).
+- Real external LLM chain verified on device through the USB serial bridge to
+  an OpenAI-compatible gateway (`deepseek`): plan -> approve ->
+  SSH/HID execution -> summary. The Cardputer itself has no WiFi; direct HTTP
+  from the device is still unsupported.
+- Terminal: 16 colours only (256/truecolour approximated), 128-line
+  scrollback, 40×15 cells, no underline/blink attributes.
+- SSH form and LLM config are persisted in plain-text NVS; public-key auth
+  disabled (password only); tunnel TX does not wait for ACK windows; WiFi is
+  not linked (flash budget), LLM requests require the USB host bridge or the
+  embedded mock; the local rule planner remains only as an error fallback.

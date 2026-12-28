@@ -1,0 +1,59 @@
+// Minimal LLM planner client for the Agent tab (P2).
+//
+// No WiFi stack is linked (it does not fit the M5Launcher app partition
+// together with libssh2/mbedTLS). Endpoint configuration is stored in NVS
+// (kmcomp keys llmUrl / llmModel / llmKey) and requests are carried over the
+// USB-CDC serial link to tools/llm_bridge.py on the host, which performs the
+// real HTTPS request to an OpenAI-compatible /chat/completions endpoint.
+//
+// When url is "mock" (the default, no credentials) the client builds a local
+// simulated chat-completion response and runs it through the exact same
+// response/step parser as a bridged reply.
+#pragma once
+
+#include <Arduino.h>
+#include <vector>
+
+struct LlmStep {
+  int kind = 0;  // 0=type, 1=run macro, 2=ssh cmd, 3=ping
+  String arg;
+  String label;
+};
+
+class LlmClient {
+ public:
+  String url;
+  String model;
+  String key;
+
+  void begin();
+  void load();
+  void save();
+  void resetDefaults();
+  bool isMock() const;
+  String modeText() const;
+  String hostOf(const String &u) const;
+
+  bool plan(const String &task, String &source, String &err, std::vector<LlmStep> &steps);
+  bool summarize(const String &task, const String &results, String &summary, String &err);
+
+  uint32_t planCalls = 0;
+  uint32_t bridgeCalls = 0;
+  String lastError;
+  String lastPlanRaw;                // raw assistant content of the last planning reply
+  String lastPlanTitle;              // short plan title from {"title","steps"} replies
+  std::vector<String> lastPlanLabels;  // human step labels of the last parsed plan
+  String lastSummaryRaw;             // raw assistant content of the last summary reply
+
+  // Live token stream (bridge sends <<LLMTOK lines while the endpoint streams).
+  String liveRaw;                    // content accumulated so far for the current call
+  uint32_t liveChunks = 0;           // number of token chunks received
+  uint32_t liveFirstMs = 0;          // ms from request to first token (0 = none yet)
+  void (*streamCb)(const String &partial) = nullptr;  // optional UI repaint hook
+
+ private:
+  bool chat(const String &systemPrompt, const String &userPrompt, String &contentOut, String &err, bool streamUi = false);
+  String bridgePost(const String &body, String &err, bool streamUi);
+};
+
+extern LlmClient LLM;

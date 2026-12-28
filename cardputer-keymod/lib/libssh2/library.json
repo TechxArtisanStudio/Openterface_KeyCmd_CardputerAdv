@@ -1,0 +1,10 @@
+{
+  "name": "libssh2",
+  "version": "1.11.1",
+  "description": "libssh2 embedded SSH client (mbedTLS backend, custom transport callbacks)",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include",
+    "flags": ["-DLIBSSH2_MBEDTLS", "-DHAVE_CONFIG_H", "-Wno-unused-function"]
+  }
+}

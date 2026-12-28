@@ -1,0 +1,23 @@
+# Build / toolchain artifacts
+.pio/
+.pio-core/
+.venv/
+cardputer-keymod/.pio/
+cardputer-keymod/platform/espressif32/.piopm
+*.pyc
+__pycache__/
+
+# Local / internal
+.workbuddy/
+backups/
+*.log
+.DS_Store
+
+# Prebuilt firmware binaries (build locally)
+dist/*.bin
+
+# Third-party CI configs inside vendored libraries
+cardputer-keymod/lib/*/.github/
+
+# Upstream example certs/samples in vendored platform
+cardputer-keymod/platform/espressif32/examples/
