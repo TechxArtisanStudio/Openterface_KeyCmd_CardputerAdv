@@ -21,6 +21,7 @@
 #include "voice.h"
 
 #if KEYCMD_SPIKE_WIFI
+#include <WiFiClientSecure.h>
 #include <esp_wifi.h>
 #include <esp_event.h>
 #include <esp_netif.h>
@@ -34,7 +35,7 @@
 // buffer counts can be tuned at runtime, plus heap diagnostics for the
 // BLE + WiFi coexistence measurement. Serial hooks:
 //   ~mem | ~wifi <ssid> <pass> | ~wifi def <ssid> <pass> | ~wifi off |
-//   ~wifi stat | ~wifi tcp <ip> <port>
+//   ~wifi stat | ~wifi tcp <ip> <port> | ~wifi tls <host> <port>
 // ---------------------------------------------------------------------------
 #if KEYCMD_SPIKE_WIFI
 static bool swOn = false;
@@ -229,6 +230,51 @@ static void spikeTcpTest(const String &ipStr, int port) {
   Serial.printf("[spiketcp] %s:%d OK ms=%lu heap=%u max=%u\n", ipStr.c_str(), port,
                 (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   close(fd);
+}
+
+// Minimal HTTPS probe to measure mbedTLS handshake cost while BLE + WiFi are up.
+static void spikeTlsTest(const String &host, int port) {
+  if (!swOn || !swGotIp) {
+    Serial.println("[spiketls] wifi not connected");
+    return;
+  }
+  spikeMem("tls-before");
+  WiFiClientSecure *c = new WiFiClientSecure();
+  if (!c) {
+    Serial.println("[spiketls] alloc failed");
+    return;
+  }
+  c->setInsecure();
+  c->setHandshakeTimeout(8);
+  c->setTimeout(3000);
+  uint32_t t0 = millis();
+  bool ok = c->connect(host.c_str(), (uint16_t)port);
+  Serial.printf("[spiketls] connect %s:%d ok=%d ms=%lu heap=%u max=%u\n", host.c_str(), port, ok ? 1 : 0,
+                (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  if (ok) {
+    spikeMem("tls-handshake");
+    String req = String("GET / HTTP/1.0\r\nHost: ") + host + "\r\nConnection: close\r\n\r\n";
+    c->print(req);
+    char buf[121];
+    int n = 0;
+    uint32_t t1 = millis();
+    while (millis() - t1 < 4000 && n < 120) {
+      while (c->available() && n < 120) {
+        int ch = c->read();
+        if (ch < 0) break;
+        buf[n++] = (ch >= 0x20 && ch < 0x7F) ? (char)ch : ' ';
+      }
+      if (!c->connected() && !c->available()) break;
+      delay(5);
+    }
+    buf[n] = 0;
+    Serial.printf("[spiketls] read n=%d heap=%u max=%u first120=[%s]\n", n, (unsigned)ESP.getFreeHeap(),
+                  (unsigned)ESP.getMaxAllocHeap(), buf);
+    spikeMem("tls-after-read");
+  }
+  c->stop();
+  delete c;
+  spikeMem("tls-after-stop");
 }
 #endif
 
@@ -3739,6 +3785,11 @@ static void handleSerialConsole() {
             int sp = a.indexOf(' ');
             if (sp > 0) spikeTcpTest(a.substring(0, sp), a.substring(sp + 1).toInt());
             else Serial.println("[spiketcp] usage: ~wifi tcp <ip> <port>");
+          } else if (w.startsWith("tls ")) {
+            String a = w.substring(4);
+            int sp = a.indexOf(' ');
+            if (sp > 0) spikeTlsTest(a.substring(0, sp), a.substring(sp + 1).toInt());
+            else Serial.println("[spiketls] usage: ~wifi tls <host> <port>");
           } else if (w.startsWith("def ")) {
             String a = w.substring(4);
             int sp = a.indexOf(' ');
