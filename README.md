@@ -24,15 +24,22 @@ UI.
   `cardputer-keymod/tools/llm_bridge.py` (the ESP32 links no WiFi stack to fit
   the M5Launcher app partition); without credentials the device runs a local
   mock simulator.
+- **Voice input (STT)** — on the Agent Input screen pick `Voice input (mic)`
+  (or press `m`): the Cardputer-Adv microphone records 16 kHz mono
+  PCM, streams it to the host bridge as `<<STTAUD` blocks, and the bridge
+  posts a WAV to an OpenAI-compatible `/audio/transcriptions` endpoint. The
+  transcript fills the Agent Task and starts planning. `Enter` stops
+  recording (12 s auto-stop), `Fn+\`` (Esc) cancels; in mock mode a local mock
+  transcript is used without any network.
 
 ## Repository layout
 
 ```
 cardputer-keymod/        PlatformIO firmware project (env: m5stack-cardputer)
-  src/                   firmware sources (keymod, ssh, term, macros, llm, main)
+  src/                   firmware sources (keymod, ssh, term, macros, llm, voice, main)
   lib/                   vendored libs: M5Cardputer, M5Unified, M5GFX, patched libssh2
   platform/espressif32/  pioarduino platform copy with mirror package URLs
-  tools/llm_bridge.py    host-side LLM bridge (serial <-> OpenAI-compatible HTTP/SSE)
+  tools/llm_bridge.py    host-side LLM/STT bridge (serial <-> OpenAI-compatible HTTP/SSE + /audio/transcriptions)
   platformio.ini, boards/, partitions.csv
 tools/                   bench / test helpers (serial harness, test SSH server, TCP relay)
 dist/README.md           detailed feature notes and hardware verification log
@@ -65,8 +72,13 @@ project builds without fetching from upstream registries; the platform copy in
 ## Host tools
 
 - **LLM bridge** (real endpoint): `python3 cardputer-keymod/tools/llm_bridge.py --port <serial-port>`
-  (add `--mock` for simulated replies, `--no-stream` to disable SSE streaming).
+  (add `--mock` for simulated replies, `--no-stream` to disable SSE streaming,
+  `--stt-url/--stt-model/--stt-key` to point voice transcription at a
+  different audio-capable endpoint, `--stt-mock-text` for `--mock`).
   On the Cardputer open `Agent -> LLM config` and set API URL, model and API key.
+  Voice input derives the STT URL from the chat URL by replacing
+  `/chat/completions` with `/audio/transcriptions` (model defaults to
+  `whisper-1`); the configured gateway must actually serve an audio model.
 - **Bench harness** (serial console + key injection + screenshots + LLM stub):
   `python3 tools/cardputer_bench.py ...`
 - **Local test SSH server** (paramiko fake shell): `python3 tools/ssh_test_server.py [bind] [port] [user] [pass]`

@@ -5,10 +5,10 @@ fits Launcher's `app0` at 0x10000, size 0x150000). Built with PlatformIO
 (arduino-esp32 core 4.0.0 / NimBLE) in `../cardputer-keymod`.
 
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
-  tracked in git (build it locally); verified build is 1,205,488 B, flashed
-  from M5Launcher's microSD app slot (static RAM 90,748 B / 27.7%; Flash
-  1,168,439 B / 89.1%), sha256
-  `15898a34e75bff8a67dd93466efb077279d5e7719bc7f210a0ab870b47f82f85`.
+  tracked in git (build it locally); verified build is 1,235,904 B, flashed
+  from M5Launcher's microSD app slot (static RAM 92,844 B / 28.3%; Flash
+  1,198,195 B / 91.4%), sha256
+  `96780da4cb6f56ac6837a851e1b70a40836c7fc184f4cbacbd70e77f1edaf725`.
 - `README.md` — this file.
 
 ## Install
@@ -219,8 +219,9 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
 - Mock mode (default `url=mock`, no credentials): builds a simulated
   chat-completion JSON envelope locally and runs it through the same
   chat-content extractor and step parser as a real reply (source `LLM mock`).
-- Agent UI: Input view has Task / Plan with LLM / LLM config rows (`w/s`,
-  `Enter`, `p` plan, `1-4` tabs). Config form edits API URL / Model / API Key
+- Agent UI: Input view has Task / Plan with LLM / Voice input (mic) / LLM
+  config rows (`w/s`, `Enter`, `p` plan, `m` voice, `1-5` tabs). Config form
+  edits API URL / Model / API Key
   (`w/s` select, `Enter` edit, masked key, Save & back, NVS save on commit).
   Plan view shows source (`LLM mock` / `LLM <model>` / `local fallback`) and up
   to 8 steps (type / run / ssh / ping), plus the LLM plan title on the bottom
@@ -284,6 +285,49 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   /dev/cu.usbmodem21101` (real HTTP) or add `--mock`; on the Cardputer open
   Agent -> LLM config, set API URL (`http(s)://.../v1/chat/completions`), Model,
   API Key (or keep `mock` for local simulation), Save & back, then Plan.
+- Voice input (STT):
+  * `src/voice.h/cpp` (`VoiceClient`, global `VOICE`) captures 16 kHz mono
+    S16LE from the Cardputer-Adv ES8311 mic via M5Unified
+    (`Speaker.end()` → `Mic.begin()`, `Mic.record()` 320-sample = 20 ms
+    blocks; `Mic.end()` frees the I2S DMA/capture task on stop/cancel/error
+    so the heap stays intact for libssh2). Lazy init: `VOICE.begin()` runs
+    on first `start()` (boot heap/max block unchanged at ~103 KB / 61 KB;
+    after voice ~100 KB / 55 KB). Max recording 12 s (192,000 samples),
+    auto-stops.
+  * Serial STT protocol (USB-CDC to the host bridge):
+    `<<STTBEGIN <id> <b64(url)> <b64(key)> <rate>>` →
+    `<<STTAUD <id> <b64(pcm_chunk)>>` (20 ms blocks, no leading newline) →
+    `<<STTEND <id>>` (or `<<STTCANCEL <id>>`) → host replies
+    `<<STTRESP <id> OK|ERR <b64(text)>>`.
+  * `tools/llm_bridge.py` accumulates the PCM, wraps it in a 16-bit mono WAV
+    (`make_wav`), derives the STT URL from the chat URL by replacing a trailing
+    `/chat/completions` (or `/completions`) with `/audio/transcriptions`
+    (`derive_stt_url`), and POSTs multipart `file=speech.wav`, `model`
+    (default `whisper-1`), `response_format=json` with
+    `Authorization: Bearer <key>`. Flags: `--stt-model`, `--stt-url`,
+    `--stt-key`, `--stt-mock-text`; `--mock` returns the mock transcript with
+    no network. Logs `[bridge] stt begin …`, `[bridge] stt <id> X.XXs N bytes
+    -> OK|ERR`.
+  * Agent UI: Input row `Voice input (mic)` (amber) or `m` starts recording;
+    Recording view shows red `Listening... (mic)`, elapsed `X.Xs / 12s`, a
+    24-segment level meter (`peak >> 8`, decayed), help
+    `Streamed to host STT bridge, then auto-planned. Enter: stop  Fn+\`: cancel`
+    and footer `rec N.NkB  mic 16kHz mono  Enter:stop`. `Enter` (or `m`) stops
+    → Transcribing view (spinner, `sent N.NkB audio (N.Ns)`, `Waiting for host
+    STT reply...`) → transcript fills Task (newlines flattened, 90 char clamp)
+    and auto-plans through the normal LLM path; empty/error returns to Input
+    with a message. `Fn+\`` (Esc) cancels. Mock mode (`url=mock`) returns
+    `"Voice mock: ping the network"` locally without serial STT.
+  * Bridge protocol docstring in `llm_bridge.py` and bench harness updated;
+    `tools/cardputer_bench.py` includes an STT stub (`stt_text`, collects
+    `<<STTBEGIN/STTAUD/STTEND`, writes `/tmp/keycmd_voice_last.wav`, replies
+    `<<STTRESP`, logs `[bench] stt <id> <dur>s <bytes> peak=… rms=…`).
+  * Note: the bench's real LLM gateway only serves `chat` and `image` models
+    (26 models, no whisper/audio); its `/v1/audio/transcriptions` answers HTTP
+    404 `model_not_found` for whisper-1 / whisper-large-v3 /
+    gpt-4o-mini-transcribe. Voice therefore needs an STT-capable endpoint:
+    pass `--stt-url` + `--stt-model` (and `--stt-key` if the key differs) to
+    the bridge, or configure a gateway that serves an audio model.
 - Pending: real external LLM endpoint credentials (none on bench) and physical
   keyboard interaction on the Agent/Config screens.
 
@@ -603,6 +647,30 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   SSH tab shows `Host:192.168.20.2` / `Connect 192.168.20.2:22`; serial
   `H 192.168.11.2 22 root` saved the legacy host, then after reset the log
   showed `prefs load host=192.168.20.2 ... touched=0` (migration works).
+- 2026-12-28 18:00: Voice-to-text Agent input (user request: "can you add the
+  voice to txt api, so that user can use the cardputer mic to talk to the
+  agent?"): see the Voice input (STT) notes in P2. Firmware adds
+  `AgentPhase::Recording` / `Transcribing`, mic capture via M5Unified
+  (`src/voice.cpp/h`), and the `<<STTBEGIN/STTAUD/STTEND/STTRESP` serial
+  protocol; the host bridge turns it into a WAV multipart POST to
+  `/audio/transcriptions` and the transcript auto-plans. Flashed `96780da4…`
+  (1,235,904 B, RAM 92,844 B / 28.3%, Flash 1,198,195 B / 91.4%). Verified
+  on device with bench fake STT: `~m` → `[voice] mic ready rate=16000
+  block=320 ms=12000`, `[voice] start id=1 …`, stop after 1.86 s →
+  `[voice] stop samples=29760 bytes=59520 dur=1860ms`, bench
+  `[bench] stt 1 1.86s 59520 bytes peak=1248 rms=191` (real mic signal
+  recorded to WAV), transcript filled Task and the real gateway streamed a
+  plan (`Ping network then run hello macro`, steps NET_PING + Macro hello);
+  cancel path `[voice] cancel samples=13120 bytes=26240` returns to Input;
+  12 s auto-stop produced 384,000 bytes and a 4-step plan; screenshots of
+  Input / Recording / Plan views checked; heap after voice `[hb] heap=100004
+  max=55284`, no session alloc regression. Bridge unit tests (pty + fake HTTP
+  STT server) verified WAV header, multipart fields, derived URL, Bearer
+  auth, mock transcript, cancel and HTTP 404 error path, plus
+  `--stt-url/--stt-model/--stt-key` overrides. Real gateway limitation: the
+  bench gateway has only chat/image models and returns 404 `model_not_found`
+  for whisper-1/whisper-large-v3/gpt-4o-mini-transcribe, so real STT needs an
+  audio-capable endpoint configured via `--stt-url/--stt-model/--stt-key`.
 - SD hardware blocker unchanged: no microSD card is present (`sd=0`,
   `GO_IDLE_STATE failed`, `f_mount failed (3)`), so `/macros/*.txt` on a real
   card cannot be exercised on this bench.
@@ -641,6 +709,14 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   an OpenAI-compatible gateway (`deepseek`): plan -> approve ->
   SSH/HID execution -> summary. The Cardputer itself has no WiFi; direct HTTP
   from the device is still unsupported.
+- Voice STT: mic capture, serial streaming and transcript→plan are verified
+  on device (bench fake STT + real mic signal), but no real transcription
+  service was reachable — the bench gateway serves only chat/image models.
+  Configure `--stt-url/--stt-model/--stt-key` (or an audio-capable gateway)
+  for real speech-to-text. A physical finger test of the mic while speaking
+  (beyond the recorded mic signal) is still worth doing.
+- Flash headroom is tight: 91.4% of the 0x150000 M5Launcher app partition
+  after adding voice (1,198,195 B of 1,310,720 B).
 - Terminal: 16 colours only (256/truecolour approximated), 128-line
   scrollback, 40×15 cells, no underline/blink attributes.
 - SSH form and LLM config are persisted in plain-text NVS; public-key auth

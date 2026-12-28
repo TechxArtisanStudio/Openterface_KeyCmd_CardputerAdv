@@ -18,6 +18,7 @@
 #include "term.h"
 #include "ssh.h"
 #include "llm.h"
+#include "voice.h"
 
 static LovyanGFX *gGfx = &M5Cardputer.Display;
 #define D (*gGfx)
@@ -107,7 +108,7 @@ struct AgentStep {
   String arg;
   String label;
 };
-enum class AgentPhase : uint8_t { Input = 0, Planning, Plan, Running, Done, Error, Config };
+enum class AgentPhase : uint8_t { Input = 0, Planning, Plan, Running, Done, Error, Config, Recording, Transcribing };
 static AgentPhase agentPhase = AgentPhase::Input;
 static bool agentEdit = false;
 static int agentSel = 0;
@@ -685,6 +686,8 @@ static void drawSshTab() {
 static const char *agentPhaseText() {
   switch (agentPhase) {
     case AgentPhase::Input: return "Input";
+    case AgentPhase::Recording: return "Recording";
+    case AgentPhase::Transcribing: return "Transcribing";
     case AgentPhase::Planning: return "Planning...";
     case AgentPhase::Plan: return "Plan - approve?";
     case AgentPhase::Running: return "Running...";
@@ -1110,22 +1113,65 @@ static void drawAgentTab() {
     bool sel2 = (agentSel == 2);
     uint16_t bg2 = sel2 ? C_SELBG : C_BG;
     if (sel2) D.fillRect(0, 75, 240, 12, C_SELBG);
-    snprintf(buf, sizeof(buf), "%c LLM config (%s)", sel2 ? '>' : ' ', LLM.isMock() ? "mock" : "endpoint");
-    put(4, 77, buf, sel2 ? C_TXT : C_AMBER, bg2);
+    put(4, 77, sel2 ? "> Voice input (mic)" : "  Voice input (mic)", sel2 ? C_TXT : C_AMBER, bg2);
 
-    put(6, 91, "LLM > approve > run (HID/SSH) > summary", C_DIM);
+    bool sel3 = (agentSel == 3);
+    uint16_t bg3 = sel3 ? C_SELBG : C_BG;
+    if (sel3) D.fillRect(0, 89, 240, 12, C_SELBG);
+    snprintf(buf, sizeof(buf), "%c LLM config (%s)", sel3 ? '>' : ' ', LLM.isMock() ? "mock" : "endpoint");
+    put(4, 91, buf, sel3 ? C_TXT : C_CYAN, bg3);
+
     if (agentMsg.length())
-      putClipped(6, 104, agentMsg, C_RED, C_BG, 38);
+      putClipped(6, 106, agentMsg, C_RED, C_BG, 38);
     else {
       String md = String("mode: ") + LLM.modeText();
-      putClipped(6, 104, md, C_DIM, C_BG, 38);
+      putClipped(6, 106, md, C_DIM, C_BG, 38);
     }
 
     D.fillRect(0, 120, 240, 15, C_BAR);
     if (agentEdit)
       put(4, 123, "Enter:done Fn+`:cancel BS:del", C_DIM, C_BAR);
     else
-      put(4, 123, "w/s:sel Enter:ok p:plan 1-4:tabs", C_DIM, C_BAR);
+      put(4, 123, "w/s Enter:ok p:plan m:mic 1-5:tabs", C_DIM, C_BAR);
+    return;
+  }
+
+  if (agentPhase == AgentPhase::Recording) {
+    uint32_t ms = VOICE.durMs();
+    put(6, 35, "Listening... (mic)", C_RED);
+    snprintf(buf, sizeof(buf), "%lu.%lus / %lus", (unsigned long)(ms / 1000), (unsigned long)((ms % 1000) / 100),
+             (unsigned long)(VoiceClient::MAX_MS / 1000));
+    put(238 - (int)strlen(buf) * 6, 35, buf, C_AMBER);
+    put(6, 54, "Speak your task now", C_TXT);
+    // level meter: 24 segments, 0..15 maps to half/full lit
+    int lv = (int)VOICE.level();
+    for (int i = 0; i < 24; i++) {
+      bool on = (i * 16 / 24) < lv + 1 && lv > 0;
+      uint16_t c = on ? (i > 18 ? C_RED : (i > 12 ? C_AMBER : C_GRN)) : C_BAR;
+      D.fillRect(12 + i * 9, 72, 7, 12, c);
+    }
+    putWrapped(6, 92, String("Streamed to host STT bridge, then auto-planned. Enter: stop  Fn+`: cancel"), C_DIM, C_BG,
+               38, 2, 10);
+    D.fillRect(0, 120, 240, 15, C_BAR);
+    snprintf(buf, sizeof(buf), "rec %lu.%lukB  mic 16kHz mono  Enter:stop", (unsigned long)(VOICE.bytes() / 1000),
+             (unsigned long)((VOICE.bytes() % 1000) / 100));
+    put(4, 123, buf, C_DIM, C_BAR);
+    return;
+  }
+
+  if (agentPhase == AgentPhase::Transcribing) {
+    const char spin[] = "|/-\\";
+    char sp[2] = {spin[(millis() / 150) & 3], 0};
+    snprintf(buf, sizeof(buf), "Transcribing... %s", sp);
+    put(6, 35, buf, C_CYAN, C_BG);
+    snprintf(buf, sizeof(buf), "sent %lu.%lukB audio (%lu.%lus)", (unsigned long)(VOICE.bytes() / 1000),
+             (unsigned long)((VOICE.bytes() % 1000) / 100), (unsigned long)(VOICE.durMs() / 1000),
+             (unsigned long)((VOICE.durMs() % 1000) / 100));
+    put(6, 58, buf, C_DIM);
+    put(6, 76, "Waiting for host STT reply...", C_TXT);
+    putWrapped(6, 94, String("Result fills the Task field and is planned automatically."), C_DIM, C_BG, 38, 2, 10);
+    D.fillRect(0, 120, 240, 15, C_BAR);
+    put(4, 123, "host bridge: /audio/transcriptions", C_DIM, C_BAR);
     return;
   }
 
@@ -1855,7 +1901,69 @@ static void agentFinish(bool failed) {
   dirtyAt = millis();
 }
 
+static void agentStartVoice() {
+  agentMsg = "";
+  if (!VOICE.start(LLM.url, LLM.key, LLM.isMock())) {
+    agentMsg = VOICE.lastError.length() ? VOICE.lastError : String("mic unavailable");
+    agentPhase = AgentPhase::Input;
+    dirtyAt = millis();
+    return;
+  }
+  agentPhase = AgentPhase::Recording;
+  dirtyAt = millis();
+  Serial.printf("[agent] voice start mode=%s\n", LLM.isMock() ? "mock" : "bridge");
+}
+
+static void agentStopVoice() {
+  agentPhase = AgentPhase::Transcribing;
+  dirtyAt = millis();
+  draw();
+  lastDraw = millis();
+  String text, err;
+  bool ok = VOICE.finish(text, err);
+  if (ok && text.length()) {
+    text.replace("\n", " ");
+    text.replace("\r", " ");
+    if (text.length() > 90) text = text.substring(0, 90);
+    agentTask = text;
+    agentMsg = "";
+    Serial.printf("[agent] voice task='%s'\n", agentTask.c_str());
+    agentPlanTask();
+    return;
+  }
+  agentPhase = AgentPhase::Input;
+  agentMsg = ok ? String("Empty transcript") : (err.length() ? err : String("STT failed"));
+  dirtyAt = millis();
+  Serial.printf("[agent] voice failed: %s\n", agentMsg.c_str());
+}
+
+static void agentVoiceTick() {
+  if (agentPhase != AgentPhase::Recording) return;
+  if (tab != Tab::Agent || !localMenu) {  // left the menu while recording
+    VOICE.cancel();
+    agentPhase = AgentPhase::Input;
+    agentMsg = "";
+    dirtyAt = millis();
+    return;
+  }
+  int r = VOICE.captureBlock();
+  if (r < 0) {
+    VOICE.cancel();
+    agentPhase = AgentPhase::Input;
+    agentMsg = VOICE.lastError.length() ? VOICE.lastError : String("mic error");
+    dirtyAt = millis();
+    Serial.printf("[agent] voice capture failed: %s\n", agentMsg.c_str());
+    return;
+  }
+  dirtyAt = millis();
+  if (r == 0) agentStopVoice();  // max duration reached
+}
+
 static void agentTick() {
+  if (agentPhase == AgentPhase::Recording) {
+    agentVoiceTick();
+    return;
+  }
   if (agentPhase != AgentPhase::Running) return;
   if (agentIdx >= (int)agentSteps.size()) {
     agentFinish(false);
@@ -1890,6 +1998,22 @@ static void agentTick() {
 
 static void handleAgentKeys() {
   uint32_t now = millis();
+  if (agentPhase == AgentPhase::Recording) {
+    if (newFlag(cur.esc, prev.esc)) {
+      VOICE.cancel();
+      agentPhase = AgentPhase::Input;
+      agentMsg = "";
+      dirtyAt = now;
+      return;
+    }
+    if (newFlag(cur.enter, prev.enter) || newChar('m')) {
+      agentStopVoice();
+      dirtyAt = now;
+      return;
+    }
+    return;
+  }
+  if (agentPhase == AgentPhase::Transcribing) return;
   if (agentPhase == AgentPhase::Config) {
     if (agentCfgEdit) {
       String *f = nullptr;
@@ -2009,13 +2133,13 @@ static void handleAgentKeys() {
       return;
     }
     if (newHidKey(0x52) || newChar('w')) {
-      agentSel = (agentSel + 2) % 3;
+      agentSel = (agentSel + 3) % 4;
       agentMsg = "";
       dirtyAt = now;
       return;
     }
     if (newHidKey(0x51) || newChar('s')) {
-      agentSel = (agentSel + 1) % 3;
+      agentSel = (agentSel + 1) % 4;
       agentMsg = "";
       dirtyAt = now;
       return;
@@ -2043,6 +2167,10 @@ static void handleAgentKeys() {
       agentPlanTask();
       return;
     }
+    if (newChar('m')) {
+      agentStartVoice();
+      return;
+    }
     if (newHidKey(0x28)) {
       if (agentSel == 0) {
         agentEdit = true;
@@ -2051,6 +2179,8 @@ static void handleAgentKeys() {
         dirtyAt = now;
       } else if (agentSel == 1) {
         agentPlanTask();
+      } else if (agentSel == 2) {
+        agentStartVoice();
       } else {
         agentPhase = AgentPhase::Config;
         agentCfgSel = 0;

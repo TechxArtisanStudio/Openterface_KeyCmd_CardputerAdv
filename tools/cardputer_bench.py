@@ -8,18 +8,25 @@ bench console:
   * LLM host bridge -> answers "<<LLMREQ" lines by POSTing to the URL/key the
                        firmware sends (same job as cardputer-keymod/tools/
                        llm_bridge.py), keeping one owner for the serial port.
+  * STT host bridge -> collects "<<STTBEGIN/<<STTAUD/<<STTEND" microphone audio
+                       (saved to /tmp/keycmd_voice_last.wav, stats in
+                       self.stt) and replies "<<STTRESP <id> OK ..." with
+                       self.stt_text.
 
 CLI:
   python3 tools/cardputer_bench.py shot /tmp/screen.png
   python3 tools/cardputer_bench.py key enter
   python3 tools/cardputer_bench.py cmd S
 """
+import array
 import base64
 import json
+import math
 import os
 import struct
 import sys
 import time
+import wave
 import urllib.error
 import urllib.request
 import zlib
@@ -109,6 +116,10 @@ class Bench:
         self.llm = []
         self.llm_stream = True    # forward upstream SSE deltas as <<LLMTOK lines
         self.llm_tokens = 0
+        self.stt_text = "Voice mock: ping the network"
+        self.stt = []             # completed STT sessions (stats)
+        self.stt_wav_path = "/tmp/keycmd_voice_last.wav"
+        self._stt = {}
         self.rx = bytearray()
         self._fb_stage = 0        # 0 idle, 1 expect FBEND, 2 done
         self._fb_need = 0
@@ -165,12 +176,18 @@ class Bench:
                 self.fb_bpp = 1
                 self.fb_data = None
                 continue
+            if line.startswith("<<STT"):
+                self._handle_stt(line)
+                continue
             self._log_line(line)
             if line.startswith("<<LLMREQ ") and self.answer_llm:
                 self._handle_llm(line)
 
     def _log_line(self, line: str):
-        if line.startswith("<<LLMREQ ") or line.startswith("<<LLMRESP ") or line.startswith("<<LLMTOK "):
+        if not line:
+            return
+        if (line.startswith("<<LLMREQ ") or line.startswith("<<LLMRESP ") or line.startswith("<<LLMTOK ")
+                or line.startswith("<<STT")):
             return
         self.log.append(line)
         if self.echo:
@@ -256,6 +273,53 @@ class Bench:
             self.ser.flush()
         except Exception as e:  # noqa: BLE001
             print("[bench] llm bridge error:", e, flush=True)
+
+    def _handle_stt(self, line: str):
+        """Collect streamed microphone PCM and answer with self.stt_text."""
+        try:
+            if line.startswith("<<STTBEGIN "):
+                rid, b64url, b64key, rate_s = line[len("<<STTBEGIN "):].split(" ", 3)
+                self._stt[rid] = {"url": b64d(b64url).decode(), "key": b64d(b64key).decode(),
+                                  "rate": int(rate_s) if rate_s.isdigit() else 16000, "pcm": bytearray()}
+            elif line.startswith("<<STTAUD "):
+                rid, b64 = line[len("<<STTAUD "):].split(" ", 1)
+                sess = self._stt.get(rid)
+                if sess is not None:
+                    sess["pcm"] += b64d(b64)
+            elif line.startswith("<<STTCANCEL "):
+                self._stt.pop(line[len("<<STTCANCEL "):].strip(), None)
+            elif line.startswith("<<STTEND "):
+                rid = line[len("<<STTEND "):].strip()
+                sess = self._stt.pop(rid, None)
+                if sess is None:
+                    ok, payload = False, b"unknown STT session"
+                    info = None
+                else:
+                    pcm, rate = bytes(sess["pcm"]), sess["rate"]
+                    samples = array.array("h")
+                    samples.frombytes(pcm[: len(pcm) & ~1])
+                    if sys.byteorder != "little":
+                        samples.byteswap()
+                    peak = max((abs(v) for v in samples), default=0)
+                    rms = int(math.sqrt(sum(v * v for v in samples) / max(1, len(samples))))
+                    if pcm:
+                        with wave.open(self.stt_wav_path, "wb") as wf:
+                            wf.setnchannels(1)
+                            wf.setsampwidth(2)
+                            wf.setframerate(rate)
+                            wf.writeframes(pcm)
+                    info = {"id": rid, "url": sess["url"], "rate": rate, "bytes": len(pcm),
+                            "seconds": len(pcm) / (2.0 * rate) if rate else 0.0,
+                            "peak": peak, "rms": rms, "wav": self.stt_wav_path,
+                            "non_silent": peak >= 100}
+                    self.stt.append(info)
+                    self.log.append("[bench] stt %s %.2fs %d bytes peak=%d rms=%d" % (
+                        rid, info["seconds"], info["bytes"], peak, rms))
+                    ok, payload = True, self.stt_text.encode("utf-8")
+                self.ser.write(("\n<<STTRESP %s %s %s\n" % (rid, "OK" if ok else "ERR", b64e(payload))).encode())
+                self.ser.flush()
+        except Exception as e:  # noqa: BLE001
+            print("[bench] stt bridge error:", e, flush=True)
 
     # ---- helpers ----
     def wait_ready(self, timeout: float = 15.0):
