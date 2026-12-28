@@ -20,6 +20,218 @@
 #include "llm.h"
 #include "voice.h"
 
+#if KEYCMD_SPIKE_WIFI
+#include <esp_wifi.h>
+#include <esp_event.h>
+#include <esp_netif.h>
+#include <lwip/sockets.h>
+#include <lwip/inet.h>
+#include <fcntl.h>
+#endif
+
+// ---------------------------------------------------------------------------
+// SPIKE: raw-IDF WiFi STA (no Arduino WiFi wrapper) so wifi_init_config_t
+// buffer counts can be tuned at runtime, plus heap diagnostics for the
+// BLE + WiFi coexistence measurement. Serial hooks:
+//   ~mem | ~wifi <ssid> <pass> | ~wifi def <ssid> <pass> | ~wifi off |
+//   ~wifi stat | ~wifi tcp <ip> <port>
+// ---------------------------------------------------------------------------
+#if KEYCMD_SPIKE_WIFI
+static bool swOn = false;
+static bool swGotIp = false;
+static uint32_t swDisc = 0, swGotAt = 0, swOnAt = 0;
+static esp_netif_t *swNetif = nullptr;
+static esp_event_handler_instance_t swWifiH = nullptr, swIpH = nullptr;
+static int swRssi();
+
+static void spikeMem(const char *tag) {
+  multi_heap_info_t hi;
+  heap_caps_get_info(&hi, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  Serial.printf("[mem] %-16s heap=%u total=%u freeInt=%u largest=%u minfree=%u alloc=%u dma_free=%u dma_largest=%u\n",
+                tag, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getHeapSize(), (unsigned)hi.total_free_bytes,
+                (unsigned)hi.largest_free_block, (unsigned)hi.minimum_free_bytes,
+                (unsigned)hi.total_allocated_bytes,
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+}
+
+static int swRssi() {
+  wifi_ap_record_t ap;
+  if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) return ap.rssi;
+  return -127;
+}
+
+static void spikeWifiStat() {
+  Serial.printf("[spikewifi] on=%d gotip=%d disc=%lu rssi=%d up=%lus heap=%u max=%u min=%lu dma_free=%u\n",
+                swOn ? 1 : 0, swGotIp ? 1 : 0, (unsigned long)swDisc, swOn ? swRssi() : -127,
+                swOn ? (unsigned long)((millis() - swOnAt) / 1000) : 0UL, (unsigned)ESP.getFreeHeap(),
+                (unsigned)ESP.getMaxAllocHeap(), (unsigned long)esp_get_minimum_free_heap_size(),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+}
+
+static void spikeWifiEvent(void *arg, esp_event_base_t base, int32_t id, void *data) {
+  if (base == WIFI_EVENT) {
+    if (id == WIFI_EVENT_STA_START) {
+      Serial.println("[spikewifi] STA_START -> connect");
+      esp_wifi_connect();
+    } else if (id == WIFI_EVENT_STA_CONNECTED) {
+      Serial.printf("[spikewifi] associated heap=%u\n", (unsigned)ESP.getFreeHeap());
+    } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
+      wifi_event_sta_disconnected_t *e = (wifi_event_sta_disconnected_t *)data;
+      swGotIp = false;
+      swDisc++;
+      Serial.printf("[spikewifi] disconnected reason=%d count=%lu heap=%u\n", e ? (int)e->reason : -1,
+                    (unsigned long)swDisc, (unsigned)ESP.getFreeHeap());
+      if (swOn && swDisc < 40) esp_wifi_connect();
+    }
+  } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+    ip_event_got_ip_t *e = (ip_event_got_ip_t *)data;
+    swGotIp = true;
+    swGotAt = millis();
+    Serial.printf("[spikewifi] got_ip " IPSTR " rssi=%d heap=%u max=%u min=%lu\n", IP2STR(&e->ip_info.ip),
+                  swRssi(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap(),
+                  (unsigned long)esp_get_minimum_free_heap_size());
+    spikeMem("wifi-got-ip");
+  }
+}
+
+static void spikeWifiStart(const String &ssid, const String &pass, bool tuned) {
+  if (swOn) {
+    Serial.println("[spikewifi] already on (send ~wifi off first)");
+    return;
+  }
+  spikeMem("wifi-before");
+  esp_err_t e = esp_netif_init();
+  if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) Serial.printf("[spikewifi] netif_init err=%d\n", (int)e);
+  e = esp_event_loop_create_default();
+  if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) Serial.printf("[spikewifi] evloop err=%d\n", (int)e);
+  swNetif = esp_netif_create_default_wifi_sta();
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  if (tuned) {
+    cfg.static_rx_buf_num = 2;
+    cfg.dynamic_rx_buf_num = 8;
+    cfg.tx_buf_type = 1;  // dynamic TX buffers
+    cfg.static_tx_buf_num = 0;
+    cfg.dynamic_tx_buf_num = 8;
+    cfg.cache_tx_buf_num = 2;
+    cfg.ampdu_rx_enable = 0;
+    cfg.ampdu_tx_enable = 0;
+    cfg.amsdu_tx_enable = 0;
+    cfg.rx_ba_win = 0;
+    cfg.mgmt_sbuf_num = 6;
+    cfg.nvs_enable = 0;  // don't persist test credentials in NVS
+    cfg.csi_enable = 0;
+  }
+  e = esp_wifi_init(&cfg);
+  Serial.printf("[spikewifi] init(%s) err=%d heap=%u max=%u\n", tuned ? "tuned" : "default", (int)e,
+                (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  if (e != ESP_OK) return;
+  esp_wifi_set_storage(WIFI_STORAGE_RAM);
+  esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &spikeWifiEvent, nullptr, &swWifiH);
+  esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &spikeWifiEvent, nullptr, &swIpH);
+  esp_wifi_set_mode(WIFI_MODE_STA);
+  wifi_config_t wc;
+  memset(&wc, 0, sizeof(wc));
+  strncpy((char *)wc.sta.ssid, ssid.c_str(), sizeof(wc.sta.ssid) - 1);
+  strncpy((char *)wc.sta.password, pass.c_str(), sizeof(wc.sta.password) - 1);
+  wc.sta.threshold.authmode = WIFI_AUTH_OPEN;
+  wc.sta.pmf_cfg.capable = true;
+  wc.sta.pmf_cfg.required = false;
+  e = esp_wifi_set_config(WIFI_IF_STA, &wc);
+  Serial.printf("[spikewifi] set_config err=%d ssid_len=%u pass_len=%u\n", (int)e, (unsigned)ssid.length(),
+                (unsigned)pass.length());
+  e = esp_wifi_start();
+  Serial.printf("[spikewifi] start err=%d heap=%u max=%u dma_free=%u\n", (int)e, (unsigned)ESP.getFreeHeap(),
+                (unsigned)ESP.getMaxAllocHeap(),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+  swOn = true;
+  swDisc = 0;
+  swGotIp = false;
+  swOnAt = millis();
+  spikeMem("wifi-started");
+}
+
+static void spikeWifiStop() {
+  if (!swOn) {
+    Serial.println("[spikewifi] not on");
+    return;
+  }
+  swOn = false;
+  swGotIp = false;
+  esp_wifi_stop();
+  esp_wifi_deinit();
+  if (swWifiH) {
+    esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, swWifiH);
+    swWifiH = nullptr;
+  }
+  if (swIpH) {
+    esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, swIpH);
+    swIpH = nullptr;
+  }
+  if (swNetif) {
+    esp_netif_destroy_default_wifi(swNetif);
+    swNetif = nullptr;
+  }
+  spikeMem("wifi-off");
+}
+
+static void spikeTcpTest(const String &ipStr, int port) {
+  IPAddress ip;
+  if (!ip.fromString(ipStr) || port < 1 || port > 65535) {
+    Serial.println("[spiketcp] usage: ~wifi tcp <ip> <port>");
+    return;
+  }
+  struct sockaddr_in sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons((uint16_t)port);
+  sa.sin_addr.s_addr = (uint32_t)ip;
+  int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (fd < 0) {
+    Serial.printf("[spiketcp] socket fail errno=%d heap=%u\n", errno, (unsigned)ESP.getFreeHeap());
+    return;
+  }
+  int fl = fcntl(fd, F_GETFL, 0);
+  fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+  uint32_t t0 = millis();
+  int r = connect(fd, (struct sockaddr *)&sa, sizeof(sa));
+  if (r != 0 && errno != EINPROGRESS) {
+    Serial.printf("[spiketcp] %s:%d connect err=%d\n", ipStr.c_str(), port, errno);
+    close(fd);
+    return;
+  }
+  if (r != 0) {
+    fd_set wfds, efds;
+    FD_ZERO(&wfds);
+    FD_ZERO(&efds);
+    FD_SET(fd, &wfds);
+    FD_SET(fd, &efds);
+    struct timeval tv;
+    tv.tv_sec = 3;
+    tv.tv_usec = 0;
+    r = select(fd + 1, nullptr, &wfds, &efds, &tv);
+    if (r <= 0) {
+      Serial.printf("[spiketcp] %s:%d timeout r=%d ms=%lu heap=%u\n", ipStr.c_str(), port, r,
+                    (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap());
+      close(fd);
+      return;
+    }
+    int soerr = 0;
+    socklen_t sl = sizeof(soerr);
+    getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl);
+    if (soerr != 0) {
+      Serial.printf("[spiketcp] %s:%d fail soerr=%d ms=%lu heap=%u\n", ipStr.c_str(), port, soerr,
+                    (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap());
+      close(fd);
+      return;
+    }
+  }
+  Serial.printf("[spiketcp] %s:%d OK ms=%lu heap=%u max=%u\n", ipStr.c_str(), port,
+                (unsigned long)(millis() - t0), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  close(fd);
+}
+#endif
+
 static LovyanGFX *gGfx = &M5Cardputer.Display;
 #define D (*gGfx)
 // Persistent 8-bit RGB332 back buffer (allocated in setup() before BLE/SSH
@@ -27,11 +239,18 @@ static LovyanGFX *gGfx = &M5Cardputer.Display;
 // Every frame is rendered here first and then only the tiles that changed are
 // pushed to the panel (see presentFrame), so the screen never flickers from a
 // full-screen repaint and idle screens cause zero panel traffic.
+#ifdef KEYCMD_NO_BACKBUF
+// SPIKE: no back buffer / shadow copy -> +64.8 kB of heap/static for BLE+WiFi.
+static M5Canvas gShotCanvas;
+static uint8_t gShadow[1];
+static bool gShadowValid = false;
+#else
 static M5Canvas gShotCanvas;
 // Shadow copy of the last frame actually sent to the panel (RGB332, 32.4 kB).
 // Static/hardcoded like the canvas: no heap cost, no fragmentation risk.
 static uint8_t gShadow[240 * 135];
 static bool gShadowValid = false;
+#endif
 // Present stats for the heartbeat line (last frame).
 static uint32_t gPushPixels = 0;  // pixels transferred by the last frame (0 = skipped)
 static uint16_t gPushRects = 0;   // regions transferred by the last frame
@@ -3501,6 +3720,40 @@ static void handleSerialConsole() {
         spec.trim();
         if (spec == "shot") {
           dumpFrame();
+        } else if (spec == "mem") {
+#if KEYCMD_SPIKE_WIFI
+          spikeMem("now");
+          spikeWifiStat();
+#else
+          Serial.println("[mem] wifi spike not compiled in");
+#endif
+        } else if (spec.startsWith("wifi ")) {
+#if KEYCMD_SPIKE_WIFI
+          String w = spec.substring(5);
+          if (w == "off") {
+            spikeWifiStop();
+          } else if (w == "stat") {
+            spikeWifiStat();
+          } else if (w.startsWith("tcp ")) {
+            String a = w.substring(4);
+            int sp = a.indexOf(' ');
+            if (sp > 0) spikeTcpTest(a.substring(0, sp), a.substring(sp + 1).toInt());
+            else Serial.println("[spiketcp] usage: ~wifi tcp <ip> <port>");
+          } else if (w.startsWith("def ")) {
+            String a = w.substring(4);
+            int sp = a.indexOf(' ');
+            String ssid = sp < 0 ? a : a.substring(0, sp);
+            String pass = sp < 0 ? String("") : a.substring(sp + 1);
+            spikeWifiStart(ssid, pass, false);
+          } else {
+            int sp = w.indexOf(' ');
+            String ssid = sp < 0 ? w : w.substring(0, sp);
+            String pass = sp < 0 ? String("") : w.substring(sp + 1);
+            spikeWifiStart(ssid, pass, true);
+          }
+#else
+          Serial.println("[mem] wifi spike not compiled in");
+#endif
         } else if (spec == "forget") {
           KM.forgetAllBonds();
           Serial.println("[km] bonds erased (bench)");
@@ -3591,6 +3844,9 @@ static void handleSerialConsole() {
 void setup() {
   Serial.setRxBufferSize(8192);  // bridge replies can exceed the default CDC RX buffer
   Serial.begin(115200);
+#if KEYCMD_SPIKE_WIFI
+  spikeMem("boot-pre-m5");
+#endif
   auto cfg = M5.config();
   M5Cardputer.begin(cfg, true);
   // M5GFX Cardputer/Cardputer-Adv panel spec is 135x240 with rotation_offset=1,
@@ -3602,6 +3858,12 @@ void setup() {
   Serial.printf("[fb] display %dx%d rot=%u\n", (int)D.width(), (int)D.height(), (unsigned)D.getRotation());
   M5Cardputer.Display.setBrightness(70);
   D.fillScreen(C_BG);
+#if KEYCMD_SPIKE_WIFI
+  spikeMem("after-m5");
+#endif
+#ifdef KEYCMD_NO_BACKBUF
+  Serial.println("[fb] back buffer disabled (spike: direct draw)");
+#else
   gShotCanvas.setColorDepth(8);
   if (gShotCanvas.createSprite(240, 135)) {
     gShotCanvas.setTextWrap(false);
@@ -3610,8 +3872,12 @@ void setup() {
                   (unsigned)sizeof(gShadow));
   } else
     Serial.println("[fb] back buffer alloc failed (direct draw fallback)");
+#endif
 
   KM.onReady = []() {
+#if KEYCMD_SPIKE_WIFI
+    spikeMem("ble-ready");
+#endif
     st = KmStatus();
     memset(infoQState, 0, sizeof(infoQState));
     autoTried = true;
@@ -3647,6 +3913,9 @@ void setup() {
   if (!KM.begin()) {
     Serial.println("[km] BLE init failed");
   }
+#if KEYCMD_SPIKE_WIFI
+  spikeMem("after-ble-begin");
+#endif
   Macros.begin();
   LLM.begin();
   SSH.onData = [](const uint8_t *d, size_t n) {
@@ -3665,6 +3934,9 @@ void setup() {
                 macroSelfTest.c_str(), (unsigned)Macros.files().size(), Macros.sdReady() ? 1 : 0);
   KM.startScan(8000);
   Serial.printf("[boot] heap=%u sd=%d\n", (unsigned)ESP.getFreeHeap(), Macros.sdReady() ? 1 : 0);
+#if KEYCMD_SPIKE_WIFI
+  spikeMem("boot-done");
+#endif
   dirtyAt = millis();
 }
 

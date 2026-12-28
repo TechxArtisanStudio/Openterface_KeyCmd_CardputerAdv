@@ -1,4 +1,4 @@
-﻿# Cardputer-Adv (ESP32-S3FN8, 8 MB flash, no PSRAM)
+# Cardputer-Adv (ESP32-S3FN8, 8 MB flash, no PSRAM)
 # nvs 20 KB | phy_init 4 KB | factory app 7 MB (starting at 0x10000)
 nvs,      data, nvs,     0x9000,  0x5000,
 phy_init, data, phy,     0xe000,  0x1000,
