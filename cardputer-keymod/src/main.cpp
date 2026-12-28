@@ -707,7 +707,8 @@ static void drawAgentSource(int y, int minX = 0) {
   put(238 - src.length() * 6, y, src.c_str(), C_DIM);
 }
 
-static void drawAgentCfgField(int row, int y, const char *label, const String &val, bool secret) {
+static void drawAgentCfgField(int row, int y, const char *label, const String &val, bool secret,
+                              const char *emptyText = "(empty)") {
   bool sel = (agentCfgSel == row);
   uint16_t bg = sel ? C_SELBG : C_BG;
   if (sel) D.fillRect(0, y - 1, 240, 10, C_SELBG);
@@ -720,9 +721,9 @@ static void drawAgentCfgField(int row, int y, const char *label, const String &v
     v = "";
     for (unsigned i = 0; i < val.length(); i++) v += '*';
   }
-  if (v.length() == 0) v = "(empty)";
+  if (v.length() == 0) v = emptyText;
   if (sel && agentCfgEdit) v += "_";
-  putClipped(70, y, v, sel ? C_TXT : C_CYAN, bg, 27);
+  putClipped(78, y, v, sel ? C_TXT : C_CYAN, bg, 27);
 }
 
 static const int AGENT_RAW_COLS = 38;
@@ -1176,17 +1177,18 @@ static void drawAgentTab() {
   }
 
   if (agentPhase == AgentPhase::Config) {
-    put(6, 35, "LLM config (NVS)", C_CYAN);
-    put(166, 35, LLM.isMock() ? "mock" : "endpoint", LLM.isMock() ? C_AMBER : C_GRN);
-    drawAgentCfgField(0, 47, "API URL", LLM.url, false);
-    drawAgentCfgField(1, 57, "Model", LLM.model, false);
-    drawAgentCfgField(2, 67, "API Key", LLM.key, true);
-    if (agentMsg.length()) putClipped(6, 76, agentMsg, C_RED, C_BG, 38);
-    bool ssave = (agentCfgSel == 3);
-    if (ssave) D.fillRect(0, 85, 240, 10, C_SELBG);
-    put(4, 86, ssave ? "> [ Save & back ]" : "  [ Save & back ]", ssave ? C_TXT : C_GRN, ssave ? C_SELBG : C_BG);
-    put(6, 99, "mock URL: local simulator (no bridge)", C_DIM);
-    put(6, 109, "http(s) URL: host tools/llm_bridge.py", C_DIM);
+    put(6, 35, "LLM / STT config (NVS)", C_CYAN);
+    put(176, 35, LLM.isMock() ? "mock" : "endpoint", LLM.isMock() ? C_AMBER : C_GRN);
+    drawAgentCfgField(0, 46, "API URL", LLM.url, false);
+    drawAgentCfgField(1, 55, "Model", LLM.model, false);
+    drawAgentCfgField(2, 64, "API Key", LLM.key, true);
+    drawAgentCfgField(3, 73, "STT URL", LLM.sttUrl, false, "(auto)");
+    drawAgentCfgField(4, 82, "STT Model", LLM.sttModel, false);
+    drawAgentCfgField(5, 91, "STT Key", LLM.sttKey, true, "(use API Key)");
+    bool ssave = (agentCfgSel == 6);
+    if (ssave) D.fillRect(0, 100, 240, 10, C_SELBG);
+    put(4, 101, ssave ? "> [ Save & back ]" : "  [ Save & back ]", ssave ? C_TXT : C_GRN, ssave ? C_SELBG : C_BG);
+    if (agentMsg.length()) putClipped(6, 112, agentMsg, C_RED, C_BG, 38);
     D.fillRect(0, 120, 240, 15, C_BAR);
     if (agentCfgEdit)
       put(4, 123, "Enter:done Fn+`:cancel BS:del", C_DIM, C_BAR);
@@ -1903,7 +1905,12 @@ static void agentFinish(bool failed) {
 
 static void agentStartVoice() {
   agentMsg = "";
-  if (!VOICE.start(LLM.url, LLM.key, LLM.isMock())) {
+  // STT config: explicit sttUrl wins, else derive from the chat URL in the
+  // bridge; an empty sttKey falls back to the chat API key.
+  String sttUrl = LLM.sttUrl.length() ? LLM.sttUrl : LLM.url;
+  String sttKey = LLM.sttKey.length() ? LLM.sttKey : LLM.key;
+  String sttModel = LLM.sttModel.length() ? LLM.sttModel : String("whisper-1");
+  if (!VOICE.start(sttUrl, sttKey, sttModel, LLM.isMock())) {
     agentMsg = VOICE.lastError.length() ? VOICE.lastError : String("mic unavailable");
     agentPhase = AgentPhase::Input;
     dirtyAt = millis();
@@ -1911,7 +1918,8 @@ static void agentStartVoice() {
   }
   agentPhase = AgentPhase::Recording;
   dirtyAt = millis();
-  Serial.printf("[agent] voice start mode=%s\n", LLM.isMock() ? "mock" : "bridge");
+  Serial.printf("[agent] voice start mode=%s stturl=%s sttmodel=%s\n", LLM.isMock() ? "mock" : "bridge", sttUrl.c_str(),
+                sttModel.c_str());
 }
 
 static void agentStopVoice() {
@@ -2022,14 +2030,25 @@ static void handleAgentKeys() {
         case 0: f = &LLM.url; lim = 120; break;
         case 1: f = &LLM.model; lim = 40; break;
         case 2: f = &LLM.key; lim = 120; break;
+        case 3: f = &LLM.sttUrl; lim = 120; break;
+        case 4: f = &LLM.sttModel; lim = 60; break;
+        case 5: f = &LLM.sttKey; lim = 120; break;
         default: break;
       }
       if (newFlag(cur.enter, prev.enter)) {
         // URL & model must not be blank; a key that used to be set cannot be cleared by accident
-        bool required = (agentCfgSel == 0 || agentCfgSel == 1 ||
-                         (agentCfgSel == 2 && agentBackup.length() > 0));
+        bool required = false;
+        const char *what = "Field";
+        switch (agentCfgSel) {
+          case 0: required = true; what = "API URL"; break;
+          case 1: required = true; what = "Model"; break;
+          case 2: required = (agentBackup.length() > 0); what = "API Key"; break;
+          case 3: required = false; what = "STT URL"; break;
+          case 4: required = true; what = "STT Model"; break;
+          case 5: required = false; what = "STT Key"; break;
+          default: break;
+        }
         if (f && required && f->length() == 0) {
-          const char *what = agentCfgSel == 0 ? "API URL" : (agentCfgSel == 1 ? "Model" : "API Key");
           agentMsg = String(what) + " required";
           dirtyAt = now;
           return;  // stay in edit mode so the user can type or Fn+` to cancel
@@ -2064,32 +2083,36 @@ static void handleAgentKeys() {
       return;
     }
     if (newHidKey(0x52) || newChar('w')) {
-      agentCfgSel = (agentCfgSel + 3) % 4;
+      agentCfgSel = (agentCfgSel + 6) % 7;
       agentMsg = "";
       dirtyAt = now;
       return;
     }
     if (newHidKey(0x51) || newChar('s')) {
-      agentCfgSel = (agentCfgSel + 1) % 4;
+      agentCfgSel = (agentCfgSel + 1) % 7;
       agentMsg = "";
       dirtyAt = now;
       return;
     }
     if (newFlag(cur.enter, prev.enter)) {
-      if (agentCfgSel == 3) {
+      if (agentCfgSel == 6) {
         LLM.save();
-        Serial.printf("[llm] saved url=%s model=%s keylen=%u mode=%s\n", LLM.url.c_str(), LLM.model.c_str(),
-                      (unsigned)LLM.key.length(), LLM.modeText().c_str());
+        Serial.printf("[llm] saved url=%s model=%s keylen=%u stturl=%s sttmodel=%s sttkeylen=%u mode=%s\n",
+                      LLM.url.c_str(), LLM.model.c_str(), (unsigned)LLM.key.length(), LLM.sttUrl.c_str(),
+                      LLM.sttModel.c_str(), (unsigned)LLM.sttKey.length(), LLM.modeText().c_str());
         agentPhase = AgentPhase::Input;
         agentSel = 2;
         agentMsg = "";
       } else {
         agentCfgEdit = true;
-        if (agentCfgSel == 0) agentBackup = LLM.url;
-        else if (agentCfgSel == 1) agentBackup = LLM.model;
-        else {
-          agentBackup = LLM.key;
-          LLM.key = "";  // API key: always enter a fresh key (Fn+` restores the old one)
+        switch (agentCfgSel) {
+          case 0: agentBackup = LLM.url; break;
+          case 1: agentBackup = LLM.model; break;
+          case 2: agentBackup = LLM.key; LLM.key = ""; break;  // keys: always enter fresh
+          case 3: agentBackup = LLM.sttUrl; break;
+          case 4: agentBackup = LLM.sttModel; break;
+          case 5: agentBackup = LLM.sttKey; LLM.sttKey = ""; break;
+          default: break;
         }
         agentMsg = "";
       }
@@ -3245,9 +3268,10 @@ static void handleSerialConsole() {
                       (unsigned)LLM.lastSummaryRaw.length(), LLM.lastError.c_str());
         break;
       case 'U':
-        Serial.printf("[llm] url=%s model=%s keylen=%u mode=%s plans=%lu bridge=%lu\n", LLM.url.c_str(),
-                      LLM.model.c_str(), (unsigned)LLM.key.length(), LLM.modeText().c_str(), (unsigned long)LLM.planCalls,
-                      (unsigned long)LLM.bridgeCalls);
+        Serial.printf("[llm] url=%s model=%s keylen=%u stturl=%s sttmodel=%s sttkeylen=%u mode=%s plans=%lu bridge=%lu\n",
+                      LLM.url.c_str(), LLM.model.c_str(), (unsigned)LLM.key.length(), LLM.sttUrl.c_str(),
+                      LLM.sttModel.c_str(), (unsigned)LLM.sttKey.length(), LLM.modeText().c_str(),
+                      (unsigned long)LLM.planCalls, (unsigned long)LLM.bridgeCalls);
         break;
       case 'W':  // write test LLM config to NVS (http endpoint via host bridge)
         LLM.url = "http://127.0.0.1:8080/v1/chat/completions";
@@ -3288,6 +3312,40 @@ static void handleSerialConsole() {
         LLM.save();
         Serial.printf("[llm] config set url=%s model=%s keylen=%u mode=%s\n", LLM.url.c_str(), LLM.model.c_str(),
                       (unsigned)LLM.key.length(), LLM.modeText().c_str());
+        dirtyAt = millis();
+        break;
+      }
+      case 'Z': {  // bench: write STT config from serial line: Z <url|-> <model> <key|->
+        String line;
+        uint32_t t0 = millis();
+        while (millis() - t0 < 1500) {
+          while (Serial.available()) {
+            int ch = Serial.read();
+            if (ch == '\r' || ch == '\n') {
+              t0 = 0;
+              break;
+            }
+            if (ch > 0) line += (char)ch;
+          }
+          if (t0 == 0) break;
+          delay(2);
+        }
+        line.trim();
+        int a = line.indexOf(' ');
+        int b = a < 0 ? -1 : line.indexOf(' ', a + 1);
+        if (a < 0 || b < 0) {
+          Serial.println("[llm] usage: Z <stturl|-> <sttmodel> <sttkey|->");
+          break;
+        }
+        String u = line.substring(0, a);
+        String m = line.substring(a + 1, b);
+        String k = line.substring(b + 1);
+        LLM.sttUrl = (u == "-") ? String("") : u;
+        LLM.sttModel = m.length() ? m : String("whisper-1");
+        LLM.sttKey = (k == "-") ? String("") : k;
+        LLM.save();
+        Serial.printf("[llm] stt config set stturl=%s sttmodel=%s sttkeylen=%u\n", LLM.sttUrl.c_str(),
+                      LLM.sttModel.c_str(), (unsigned)LLM.sttKey.length());
         dirtyAt = millis();
         break;
       }

@@ -11,7 +11,8 @@ bench console:
   * STT host bridge -> collects "<<STTBEGIN/<<STTAUD/<<STTEND" microphone audio
                        (saved to /tmp/keycmd_voice_last.wav, stats in
                        self.stt) and replies "<<STTRESP <id> OK ..." with
-                       self.stt_text.
+                       self.stt_text (or, with self.stt_live = True, transcribes
+                       for real via llm_bridge.do_stt using the device config).
 
 CLI:
   python3 tools/cardputer_bench.py shot /tmp/screen.png
@@ -117,6 +118,7 @@ class Bench:
         self.llm_stream = True    # forward upstream SSE deltas as <<LLMTOK lines
         self.llm_tokens = 0
         self.stt_text = "Voice mock: ping the network"
+        self.stt_live = False     # True: call the device STT endpoint for real (llm_bridge.do_stt)
         self.stt = []             # completed STT sessions (stats)
         self.stt_wav_path = "/tmp/keycmd_voice_last.wav"
         self._stt = {}
@@ -278,8 +280,11 @@ class Bench:
         """Collect streamed microphone PCM and answer with self.stt_text."""
         try:
             if line.startswith("<<STTBEGIN "):
-                rid, b64url, b64key, rate_s = line[len("<<STTBEGIN "):].split(" ", 3)
+                parts = line[len("<<STTBEGIN "):].strip().split(" ", 4)
+                rid, b64url, b64key, rate_s = parts[0], parts[1], parts[2], parts[3]
+                b64model = parts[4] if len(parts) > 4 else ""
                 self._stt[rid] = {"url": b64d(b64url).decode(), "key": b64d(b64key).decode(),
+                                  "model": b64d(b64model).decode() if b64model else "",
                                   "rate": int(rate_s) if rate_s.isdigit() else 16000, "pcm": bytearray()}
             elif line.startswith("<<STTAUD "):
                 rid, b64 = line[len("<<STTAUD "):].split(" ", 1)
@@ -311,11 +316,25 @@ class Bench:
                     info = {"id": rid, "url": sess["url"], "rate": rate, "bytes": len(pcm),
                             "seconds": len(pcm) / (2.0 * rate) if rate else 0.0,
                             "peak": peak, "rms": rms, "wav": self.stt_wav_path,
+                            "model": sess.get("model", ""), "keylen": len(sess.get("key", "")),
                             "non_silent": peak >= 100}
                     self.stt.append(info)
-                    self.log.append("[bench] stt %s %.2fs %d bytes peak=%d rms=%d" % (
-                        rid, info["seconds"], info["bytes"], peak, rms))
-                    ok, payload = True, self.stt_text.encode("utf-8")
+                    if self.stt_live and pcm:
+                        try:
+                            sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                                                            "cardputer-keymod", "tools"))
+                            import llm_bridge as lb  # noqa: PLC0415
+                            ok, payload = lb.do_stt(sess["url"], sess.get("key", ""), pcm, rate,
+                                                    sess.get("model") or "whisper-1")
+                        except Exception as e:  # noqa: BLE001
+                            ok, payload = False, ("bench live stt error: %s" % e).encode()
+                    else:
+                        ok, payload = True, self.stt_text.encode("utf-8")
+                    self.log.append("[bench] stt %s %.2fs %d bytes peak=%d rms=%d model=%s -> %s" % (
+                        rid, info["seconds"], info["bytes"], peak, rms, info["model"] or "(default)",
+                        "OK" if ok else "ERR"))
+                    info["ok"] = ok
+                    info["text"] = payload.decode("utf-8", "replace")
                 self.ser.write(("\n<<STTRESP %s %s %s\n" % (rid, "OK" if ok else "ERR", b64e(payload))).encode())
                 self.ser.flush()
         except Exception as e:  # noqa: BLE001

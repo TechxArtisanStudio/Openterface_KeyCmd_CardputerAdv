@@ -30,7 +30,11 @@ UI.
   posts a WAV to an OpenAI-compatible `/audio/transcriptions` endpoint. The
   transcript fills the Agent Task and starts planning. `Enter` stops
   recording (12 s auto-stop), `Fn+\`` (Esc) cancels; in mock mode a local mock
-  transcript is used without any network.
+  transcript is used without any network. `Agent -> LLM config` has native
+  **STT URL / STT Model / STT Key** fields (stored in NVS and sent to the
+  bridge per voice session); leave STT URL empty to derive
+  `/audio/transcriptions` from the chat URL, leave STT Key empty to reuse the
+  chat API key, and STT Model defaults to `whisper-1`.
 
 ## Repository layout
 
@@ -72,13 +76,15 @@ project builds without fetching from upstream registries; the platform copy in
 ## Host tools
 
 - **LLM bridge** (real endpoint): `python3 cardputer-keymod/tools/llm_bridge.py --port <serial-port>`
-  (add `--mock` for simulated replies, `--no-stream` to disable SSE streaming,
-  `--stt-url/--stt-model/--stt-key` to point voice transcription at a
-  different audio-capable endpoint, `--stt-mock-text` for `--mock`).
-  On the Cardputer open `Agent -> LLM config` and set API URL, model and API key.
-  Voice input derives the STT URL from the chat URL by replacing
-  `/chat/completions` with `/audio/transcriptions` (model defaults to
-  `whisper-1`); the configured gateway must actually serve an audio model.
+  (add `--mock` for simulated replies, `--no-stream` to disable SSE streaming;
+  `--stt-url/--stt-model/--stt-key` optionally override the device's STT
+  config, `--stt-mock-text` for `--mock`).
+  On the Cardputer open `Agent -> LLM config` and set API URL, model and API
+  key (plus optional STT URL / STT model / STT key for voice). Voice input
+  sends the configured STT settings to the bridge in `<<STTBEGIN`; an empty
+  STT URL is derived from the chat URL by replacing `/chat/completions` with
+  `/audio/transcriptions`, and the configured endpoint must serve an audio
+  model.
 - **Bench harness** (serial console + key injection + screenshots + LLM stub):
   `python3 tools/cardputer_bench.py ...`
 - **Local test SSH server** (paramiko fake shell): `python3 tools/ssh_test_server.py [bind] [port] [user] [pass]`
@@ -87,11 +93,12 @@ project builds without fetching from upstream registries; the platform copy in
 ## Security notes
 
 - No API keys, passwords, tokens, MAC addresses or internal hosts are stored in
-  this repository. The LLM API key, SSH host/user/password and the BLE pairing
-  PIN live only in the device's NVS and are entered on the device.
+  this repository. The LLM/STT API keys, SSH host/user/password and the BLE
+  pairing PIN live only in the device's NVS and are entered on the device.
 - The default LLM configuration is `mock` (no network credentials).
-- The LLM key is sent to the host bridge inside a base64 `<<LLMREQ>>` serial
-  line and only forwarded as an `Authorization: Bearer` header by the host.
+- The LLM key and STT key are sent to the host bridge inside base64
+  `<<LLMREQ>>` / `<<STTBEGIN>>` serial lines and only forwarded as an
+  `Authorization: Bearer` header by the host.
 - KeyMod default BLE pairing PINs are `000000` (legacy) and `666666` (current
   firmware); the app remembers the working one in NVS.
 

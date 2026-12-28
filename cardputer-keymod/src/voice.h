@@ -5,7 +5,7 @@
 // returns the transcript.
 //
 // Serial protocol (same framing style as the <<LLM*>> bridge protocol):
-//   host <- <<STTBEGIN <id> <b64(url)> <b64(api_key)> <rate>
+//   host <- <<STTBEGIN <id> <b64(url)> <b64(api_key)> <rate> <b64(model)>
 //   host <- <<STTAUD <id> <b64(pcm_s16le_chunk)>      (repeated)
 //   host <- <<STTEND <id>
 //   host -> <<STTRESP <id> OK <b64(transcript)>
@@ -26,9 +26,11 @@ class VoiceClient {
   bool begin();
   bool micReady() const { return _micReady; }
 
-  // Starts a capture session. mock=true skips the serial bridge and returns a
-  // canned transcript from finish(), matching the device's local LLM mock.
-  bool start(const String &url, const String &key, bool mock);
+  // Starts a capture session. url is the resolved STT endpoint (or the chat
+  // URL to derive it from), model is the transcription model (empty = bridge
+  // default), both sent to the host bridge. mock=true skips the serial bridge
+  // and returns a canned transcript from finish(), matching the local LLM mock.
+  bool start(const String &url, const String &key, const String &model, bool mock);
   // Captures one block and streams it. Returns 1 = keep recording,
   // 0 = max duration reached, -1 = microphone/serial error.
   int captureBlock();

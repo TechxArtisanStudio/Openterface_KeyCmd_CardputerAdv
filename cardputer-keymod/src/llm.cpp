@@ -18,9 +18,13 @@ void LlmClient::load() {
   url = p.isKey("llmUrl") ? p.getString("llmUrl", "mock") : "mock";
   model = p.isKey("llmModel") ? p.getString("llmModel", "mock-model") : "mock-model";
   key = p.isKey("llmKey") ? p.getString("llmKey", "") : "";
+  sttUrl = p.isKey("sttUrl") ? p.getString("sttUrl", "") : "";
+  sttModel = p.isKey("sttModel") ? p.getString("sttModel", "whisper-1") : "whisper-1";
+  sttKey = p.isKey("sttKey") ? p.getString("sttKey", "") : "";
   p.end();
   if (url.length() == 0) url = "mock";
   if (model.length() == 0) model = "mock-model";
+  if (sttModel.length() == 0) sttModel = "whisper-1";
 }
 
 void LlmClient::save() {
@@ -29,6 +33,9 @@ void LlmClient::save() {
   p.putString("llmUrl", url);
   p.putString("llmModel", model);
   p.putString("llmKey", key);
+  p.putString("sttUrl", sttUrl);
+  p.putString("sttModel", sttModel);
+  p.putString("sttKey", sttKey);
   p.end();
 }
 
@@ -36,13 +43,17 @@ void LlmClient::resetDefaults() {
   url = "mock";
   model = "mock-model";
   key = "";
+  sttUrl = "";
+  sttModel = "whisper-1";
+  sttKey = "";
   save();
 }
 
 void LlmClient::begin() {
   load();
-  Serial.printf("[llm] config url=%s model=%s keylen=%u mode=%s\n", url.c_str(), model.c_str(), (unsigned)key.length(),
-                modeText().c_str());
+  Serial.printf("[llm] config url=%s model=%s keylen=%u mode=%s stturl=%s sttmodel=%s sttkeylen=%u\n",
+                url.c_str(), model.c_str(), (unsigned)key.length(), modeText().c_str(), sttUrl.c_str(),
+                sttModel.c_str(), (unsigned)sttKey.length());
 }
 
 bool LlmClient::isMock() const {

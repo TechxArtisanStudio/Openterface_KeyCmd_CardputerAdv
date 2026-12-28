@@ -83,7 +83,7 @@ bool VoiceClient::begin() {
   return true;
 }
 
-bool VoiceClient::start(const String &url, const String &key, bool mock) {
+bool VoiceClient::start(const String &url, const String &key, const String &model, bool mock) {
   if (!begin()) return false;
   _active = true;
   _mock = mock;
@@ -93,11 +93,14 @@ bool VoiceClient::start(const String &url, const String &key, bool mock) {
   lastError = "";
   if (!_mock) {
     _id++;
-    Serial.printf("\n<<STTBEGIN %lu %s %s %lu\n", (unsigned long)_id, b64EncodeStr(url).c_str(),
-                  b64EncodeStr(key).c_str(), (unsigned long)RATE);
+    String bUrl = b64EncodeStr(url);
+    String bKey = b64EncodeStr(key);
+    String bModel = b64EncodeStr(model);
+    Serial.printf("\n<<STTBEGIN %lu %s %s %lu %s\n", (unsigned long)_id, bUrl.c_str(), bKey.c_str(),
+                  (unsigned long)RATE, bModel.c_str());
   }
-  Serial.printf("[voice] start id=%lu rate=%lu max=%lums mock=%d\n", (unsigned long)_id, (unsigned long)RATE,
-                (unsigned long)MAX_MS, _mock ? 1 : 0);
+  Serial.printf("[voice] start id=%lu rate=%lu max=%lums mock=%d model=%s keylen=%u\n", (unsigned long)_id,
+                (unsigned long)RATE, (unsigned long)MAX_MS, _mock ? 1 : 0, model.c_str(), (unsigned)key.length());
   return true;
 }
 

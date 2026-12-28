@@ -5,10 +5,10 @@ fits Launcher's `app0` at 0x10000, size 0x150000). Built with PlatformIO
 (arduino-esp32 core 4.0.0 / NimBLE) in `../cardputer-keymod`.
 
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
-  tracked in git (build it locally); verified build is 1,235,904 B, flashed
-  from M5Launcher's microSD app slot (static RAM 92,844 B / 28.3%; Flash
-  1,198,195 B / 91.4%), sha256
-  `96780da4cb6f56ac6837a851e1b70a40836c7fc184f4cbacbd70e77f1edaf725`.
+  tracked in git (build it locally); verified build is 1,238,224 B, flashed
+  from M5Launcher's microSD app slot (static RAM 92,892 B / 28.3%; Flash
+  1,200,479 B / 91.6%), sha256
+  `2e30e37547f3026afec4ceb5c5bfcdf4c1b92bc441fcf612d8fcf853467df8df`.
 - `README.md` — this file.
 
 ## Install
@@ -221,8 +221,11 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   chat-content extractor and step parser as a real reply (source `LLM mock`).
 - Agent UI: Input view has Task / Plan with LLM / Voice input (mic) / LLM
   config rows (`w/s`, `Enter`, `p` plan, `m` voice, `1-5` tabs). Config form
-  edits API URL / Model / API Key
-  (`w/s` select, `Enter` edit, masked key, Save & back, NVS save on commit).
+  edits API URL / Model / API Key / STT URL / STT Model / STT Key
+  (`w/s` select, `Enter` edit/save, masked API/STT keys, Save & back, NVS
+  save on commit; empty STT URL shows `(auto)`, empty STT Key shows
+  `(use API Key)`, STT Model defaults to `whisper-1`, required-field errors
+  shown inline, `Fn+`` restores the pre-edit value).
   Plan view shows source (`LLM mock` / `LLM <model>` / `local fallback`) and up
   to 8 steps (type / run / ssh / ping), plus the LLM plan title on the bottom
   line when the reply provides one; approve with `Enter`/`y`, cancel with
@@ -294,20 +297,31 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
     on first `start()` (boot heap/max block unchanged at ~103 KB / 61 KB;
     after voice ~100 KB / 55 KB). Max recording 12 s (192,000 samples),
     auto-stops.
+  * Native STT config on the device: `Agent -> LLM config` now has six fields
+    — API URL / Model / API Key and **STT URL / STT Model / STT Key** —
+    persisted in NVS (`kmcomp` keys `sttUrl` / `sttModel` / `sttKey`, defaults
+    `""` / `whisper-1` / `""`; `Y` restores mock defaults; serial `Z` writes
+    STT config for bench). Product flow: `sttUrl` empty → derive from the chat
+    URL; `sttKey` empty → reuse the chat API key; `sttModel` empty →
+    `whisper-1`. `agentStartVoice()` resolves `sttUrl || LLM.url` and
+    `sttKey || LLM.key` and passes the model to `VOICE.start()`.
   * Serial STT protocol (USB-CDC to the host bridge):
-    `<<STTBEGIN <id> <b64(url)> <b64(key)> <rate>>` →
+    `<<STTBEGIN <id> <b64(url)> <b64(key)> <rate> <b64(model)>>` →
     `<<STTAUD <id> <b64(pcm_chunk)>>` (20 ms blocks, no leading newline) →
     `<<STTEND <id>>` (or `<<STTCANCEL <id>>`) → host replies
-    `<<STTRESP <id> OK|ERR <b64(text)>>`.
+    `<<STTRESP <id> OK|ERR <b64(text)>>`. The 4-field legacy begin line
+    (without model) from older firmware is still accepted.
   * `tools/llm_bridge.py` accumulates the PCM, wraps it in a 16-bit mono WAV
-    (`make_wav`), derives the STT URL from the chat URL by replacing a trailing
-    `/chat/completions` (or `/completions`) with `/audio/transcriptions`
-    (`derive_stt_url`), and POSTs multipart `file=speech.wav`, `model`
-    (default `whisper-1`), `response_format=json` with
-    `Authorization: Bearer <key>`. Flags: `--stt-model`, `--stt-url`,
-    `--stt-key`, `--stt-mock-text`; `--mock` returns the mock transcript with
-    no network. Logs `[bridge] stt begin …`, `[bridge] stt <id> X.XXs N bytes
-    -> OK|ERR`.
+    (`make_wav`), resolves the STT URL with `derive_stt_url` (idempotent:
+    replaces a trailing `/chat/completions` or `/completions` with
+    `/audio/transcriptions`, leaves an explicit `/audio/transcriptions` or
+    `/v1` base intact), and POSTs multipart `file=speech.wav`, `model`,
+    `response_format=json` with `Authorization: Bearer <key>`. CLI flags
+    `--stt-url` / `--stt-model` / `--stt-key` (default now empty = use device
+    session values) override what the device sends; `--stt-mock-text` is the
+    `--mock` transcript. Logs `[bridge] stt begin … model=… url=…`,
+    `[bridge] stt <id> X.XXs N bytes model=… -> OK|ERR`. Empty transcripts
+    return `empty transcript (no speech detected)`.
   * Agent UI: Input row `Voice input (mic)` (amber) or `m` starts recording;
     Recording view shows red `Listening... (mic)`, elapsed `X.Xs / 12s`, a
     24-segment level meter (`peak >> 8`, decayed), help
@@ -320,14 +334,21 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
     `"Voice mock: ping the network"` locally without serial STT.
   * Bridge protocol docstring in `llm_bridge.py` and bench harness updated;
     `tools/cardputer_bench.py` includes an STT stub (`stt_text`, collects
-    `<<STTBEGIN/STTAUD/STTEND`, writes `/tmp/keycmd_voice_last.wav`, replies
-    `<<STTRESP`, logs `[bench] stt <id> <dur>s <bytes> peak=… rms=…`).
-  * Note: the bench's real LLM gateway only serves `chat` and `image` models
-    (26 models, no whisper/audio); its `/v1/audio/transcriptions` answers HTTP
-    404 `model_not_found` for whisper-1 / whisper-large-v3 /
-    gpt-4o-mini-transcribe. Voice therefore needs an STT-capable endpoint:
-    pass `--stt-url` + `--stt-model` (and `--stt-key` if the key differs) to
-    the bridge, or configure a gateway that serves an audio model.
+    `<<STTBEGIN/<<STTAUD/<<STTEND`, records url/model/keylen, writes
+    `/tmp/keycmd_voice_last.wav`, replies `<<STTRESP`, logs
+    `[bench] stt <id> <dur>s <bytes> peak=… rms=… model=… -> OK|ERR`). Set
+    `Bench.stt_live = True` to transcribe for real via `llm_bridge.do_stt`
+    using the device-sent config instead of the canned transcript.
+  * STT provider notes: SiliconFlow `FunAudioLLM/SenseVoiceSmall` on
+    `https://api.siliconflow.cn/v1/audio/transcriptions` is free (real-name
+    account required) and accepts the bridge's `response_format=json` field,
+    returning `{"text": ...}` — verified end-to-end on device. The bench's
+    LLM gateway only serves `chat` and `image` models (HTTP 404 for whisper
+    names), so STT needs its own endpoint configured on the device (or
+    `--stt-url/--stt-model/--stt-key`). Alternative free tiers: Groq
+    `whisper-large-v3-turbo` (`https://api.groq.com/openai/v1/audio/transcriptions`,
+    free key, 20 RPM / 2000 RPD); OVH anonymous endpoint is rate-limited
+    per IP (got HTTP 429 from the bench egress).
 - Pending: real external LLM endpoint credentials (none on bench) and physical
   keyboard interaction on the Agent/Config screens.
 
@@ -347,8 +368,9 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
 `A` plan `llm mock ok` via LLM · `G` plan `llm demo` via LLM ·
 `E` plan `ssh connectivity check` (mock adds an ssh step) · `B` approve plan ·
 `g` dump Agent state (phase/src/msg/summary/steps) ·
-`U` dump LLM config (url/model/keylen/mode/plans/bridge) ·
-`W` write test bridge config to NVS · `Y` reset LLM config to mock defaults ·
+`U` dump LLM/STT config (url/model/key/stt/mode/plans/bridge) ·
+`W` write test bridge config to NVS · `Y` reset LLM/STT config to mock defaults ·
+`Z <stturl|-> <sttmodel> <sttkey|->` write STT config to NVS (bench; `-` clears) ·
 `~forget` erase the stored Cardputer↔KeyMod BLE bonds (bench, also `~shot`,
 `~g0`, `~imu`, `~gyro <gx> <gy> <gz>`, `~gyro off|sens|inv`, `~<key>`).
 
@@ -671,6 +693,35 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   bench gateway has only chat/image models and returns 404 `model_not_found`
   for whisper-1/whisper-large-v3/gpt-4o-mini-transcribe, so real STT needs an
   audio-capable endpoint configured via `--stt-url/--stt-model/--stt-key`.
+- 2026-12-28 18:55: STT config on the device (user request: "把 STT 配置加进
+  LLM config 页面"): `Agent -> LLM config` now has API URL / Model / API Key /
+  STT URL / STT Model / STT Key + Save & back, stored in NVS
+  (`kmcomp/sttUrl`, `sttModel`, `sttKey`; defaults empty / `whisper-1` /
+  empty). Layout compressed to fit 240x135 below the tab bar (title y=35,
+  rows y=46..91 pitch 9, Save y=101, inline error y=112, value column x=78
+  max 27 chars, masked keys, `(auto)` / `(use API Key)` placeholders, `STT
+  Model required` validation, `Fn+`` restore). Voice sessions now send
+  `<<STTBEGIN <id> <b64(url)> <b64(key)> <rate> <b64(model)>>`; empty STT URL
+  derives from the chat URL, empty STT key reuses the chat key. Bridge
+  `derive_stt_url` is idempotent, accepts the 4-field legacy begin line,
+  uses device-sent url/key/model with CLI `--stt-url/--stt-model/--stt-key`
+  as overrides, and reports empty speech as `empty transcript (no speech
+  detected)`. `tools/cardputer_bench.py` parses the 5-field begin and has
+  `stt_live` for real-STT bench runs; serial `Z` writes STT config; `U`
+  dumps STT fields. Flashed `2e30e375…` (1,238,224 B, RAM 92,892 B / 28.3%,
+  Flash 1,200,479 B / 91.6%). Verified on device: UI edit of all three STT
+  fields via injected keys → `[llm] saved … stturl=https://api.siliconflow.cn/v1/audio/transcriptions
+  sttmodel=FunAudioLLM/SenseVoiceSmall sttkeylen=51`; NVS reload after reset
+  logged the same; clearing STT Model showed `STT Model required` and
+  `Fn+`` restored it; bridge unit tests covered 5-field/legacy begin,
+  derivation idempotency, empty URL/key/model fallbacks and CLI overrides;
+  real SiliconFlow SenseVoiceSmall STT E2E on device with `stt_live`:
+  `[bench] stt 3 3.26s 104320 bytes peak=1480 rms=205
+  model=FunAudioLLM/SenseVoiceSmall -> OK`, transcript filled Task and the
+  real gateway streamed a plan (`Type art via USB HID`); a silent 1.92 s clip returned the clean
+  empty-transcript error instead of raw JSON. Note: one test key was
+  invalidated by the provider mid-session (`Token is invalid`), the second
+  key stayed valid; no keys are stored in the repo (only in device NVS).
 - SD hardware blocker unchanged: no microSD card is present (`sd=0`,
   `GO_IDLE_STATE failed`, `f_mount failed (3)`), so `/macros/*.txt` on a real
   card cannot be exercised on this bench.
@@ -709,12 +760,14 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   an OpenAI-compatible gateway (`deepseek`): plan -> approve ->
   SSH/HID execution -> summary. The Cardputer itself has no WiFi; direct HTTP
   from the device is still unsupported.
-- Voice STT: mic capture, serial streaming and transcript→plan are verified
-  on device (bench fake STT + real mic signal), but no real transcription
-  service was reachable — the bench gateway serves only chat/image models.
-  Configure `--stt-url/--stt-model/--stt-key` (or an audio-capable gateway)
-  for real speech-to-text. A physical finger test of the mic while speaking
-  (beyond the recorded mic signal) is still worth doing.
+- Voice STT: mic capture, serial streaming, transcript → plan and real
+  SiliconFlow SenseVoiceSmall transcription are verified on device (bench
+  `stt_live`); STT URL / model / key are configured on the Cardputer
+  (`Agent -> LLM config`). One SiliconFlow key was invalidated by the
+  provider mid-test (`Token is invalid`) — if STT fails with HTTP 401,
+  refresh the key in `STT Key`. A physical finger test of the mic while
+  speaking directly into the Cardputer (instead of playing speech through
+  the host speakers) is still worth doing.
 - Flash headroom is tight: 91.4% of the 0x150000 M5Launcher app partition
   after adding voice (1,198,195 B of 1,310,720 B).
 - Terminal: 16 colours only (256/truecolour approximated), 128-line

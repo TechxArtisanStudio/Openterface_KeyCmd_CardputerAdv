@@ -20,21 +20,22 @@ Older hosts that never send <<LLMTOK still work: the firmware just shows the
 final reply once <<LLMRESP arrives. Pass --no-stream to disable upstream
 streaming altogether.
 
-Voice input (Agent tab mic) uses the same serial link and the same endpoint
-URL/API key configured on the device, posting to an OpenAI-compatible
-/audio/transcriptions endpoint (derived from the chat URL by replacing
-/chat/completions with /audio/transcriptions):
+Voice input (Agent tab mic) uses the same serial link. The STT endpoint URL,
+API key and model configured on the device (Agent -> LLM config: STT URL /
+STT Model / STT Key, or the bridge flags below) are sent per session:
 
-    <<STTBEGIN <id> <b64(url)> <b64(api_key)> <rate>
+    <<STTBEGIN <id> <b64(url)> <b64(api_key)> <rate> <b64(model)>
     <<STTAUD <id> <b64(pcm_s16le_chunk)>        (repeated, 16 kHz mono)
     <<STTEND <id>
     <<STTRESP <id> OK <b64(transcript)>
     <<STTRESP <id> ERR <b64(error_text)>
 
-Use --stt-url / --stt-model to override the derived endpoint or model
-(default whisper-1), and --stt-key when the transcription service needs a
-different API key than the chat endpoint; --mock answers with
---stt-mock-text without network.
+An empty/omitted STT URL means "derive from the chat URL" (replace a trailing
+/chat/completions or /completions with /audio/transcriptions). An empty model
+falls back to whisper-1. Explicit command-line flags override the device's
+per-session values: --stt-url / --stt-model / --stt-key; --mock answers with
+--stt-mock-text without network. Older firmware that sends only 4 fields
+(`<<STTBEGIN <id> <b64(url)> <b64(key)> <rate>`) is still accepted.
 
 Normal firmware logs are ignored. With --mock, no network call is made and a
 deterministic simulated OpenAI response is returned (useful without creds).
@@ -203,7 +204,7 @@ def do_http(url: str, key: str, body_bytes: bytes) -> tuple[bool, bytes]:
 # ---------------------------------------------------------------------------
 # voice-to-text: serial PCM stream -> WAV -> /audio/transcriptions
 # ---------------------------------------------------------------------------
-STT_SESSIONS = {}  # rid -> {"url", "key", "rate", "pcm": bytearray}
+STT_SESSIONS = {}  # rid -> {"url", "key", "model", "rate", "pcm": bytearray}
 
 
 def make_wav(pcm: bytes, rate: int) -> bytes:
@@ -217,9 +218,15 @@ def make_wav(pcm: bytes, rate: int) -> bytes:
 
 
 def derive_stt_url(llm_url: str) -> str:
-    """Map an OpenAI-compatible chat-completions URL to its transcriptions URL."""
+    """Map an OpenAI-compatible chat-completions URL to its transcriptions URL.
+
+    Idempotent: a URL that already points at /audio/transcriptions (or any
+    other non-chat endpoint such as .../v1) is kept/derived accordingly.
+    """
     u = urlsplit(llm_url)
     path = (u.path or "").rstrip("/")
+    if path.endswith("/audio/transcriptions"):
+        return urlunsplit((u.scheme, u.netloc, path, u.query, ""))
     for suffix in ("/chat/completions", "/completions"):
         if path.endswith(suffix):
             path = path[: -len(suffix)]
@@ -264,8 +271,10 @@ def do_stt(llm_url: str, key: str, pcm: bytes, rate: int, model: str, stt_url: s
             text = obj.get("text") if isinstance(obj, dict) else None
         except Exception:  # noqa: BLE001
             text = None
-        if isinstance(text, str) and text.strip():
-            return True, text.strip().encode("utf-8")
+        if isinstance(text, str):
+            if text.strip():
+                return True, text.strip().encode("utf-8")
+            return False, b"empty transcript (no speech detected)"
         raw_msg = raw.decode("utf-8", "replace")[:300]
         return False, ("STT response has no text: %s" % raw_msg).encode("utf-8")
     except urllib.error.HTTPError as e:
@@ -282,12 +291,16 @@ def handle_stt(line: str, mock: bool, ser: serial.Serial, stt_model: str, stt_ur
                stt_mock_text: str, stt_key: str = "") -> bool:
     if line.startswith("<<STTBEGIN "):
         try:
-            rid, b64url, b64key, rate_s = line[len("<<STTBEGIN "):].split(" ", 3)
+            parts = line[len("<<STTBEGIN "):].strip().split(" ", 4)
+            rid, b64url, b64key, rate_s = parts[0], parts[1], parts[2], parts[3]
+            b64model = parts[4] if len(parts) > 4 else ""
             url = b64d(b64url).decode("utf-8", "replace")
             key = b64d(b64key).decode("utf-8", "replace")
+            model = b64d(b64model).decode("utf-8", "replace") if b64model else ""
             rate = int(rate_s) if rate_s.isdigit() else 16000
-            STT_SESSIONS[rid] = {"url": url, "key": key, "rate": rate, "pcm": bytearray()}
-            print("[bridge] stt begin %s rate=%d" % (rid, rate), file=sys.stderr, flush=True)
+            STT_SESSIONS[rid] = {"url": url, "key": key, "model": model, "rate": rate, "pcm": bytearray()}
+            print("[bridge] stt begin %s rate=%d model=%s url=%s" % (rid, rate, model or "(default)", url),
+                  file=sys.stderr, flush=True)
         except Exception as e:  # noqa: BLE001
             print("[bridge] bad stt begin: %r" % (e,), file=sys.stderr, flush=True)
         return True
@@ -312,12 +325,18 @@ def handle_stt(line: str, mock: bool, ser: serial.Serial, stt_model: str, stt_ur
         else:
             pcm, rate = bytes(sess["pcm"]), sess["rate"]
             dur = len(pcm) / (2.0 * rate) if rate else 0.0
+            # CLI flags override the device-sent session values.
+            use_url = stt_url or sess.get("url", "")
+            use_key = stt_key or sess.get("key", "")
+            use_model = stt_model or sess.get("model", "") or "whisper-1"
             if mock:
                 ok, payload = True, stt_mock_text.encode("utf-8")
+            elif not use_url:
+                ok, payload = False, b"no STT URL configured (set STT URL on the device or --stt-url)"
             else:
-                ok, payload = do_stt(sess["url"], stt_key or sess["key"], pcm, rate, stt_model, stt_url=stt_url)
-            print("[bridge] stt %s %.2fs %d bytes -> %s (%s)" % (
-                rid, dur, len(pcm), "OK" if ok else "ERR",
+                ok, payload = do_stt(use_url, use_key, pcm, rate, use_model)
+            print("[bridge] stt %s %.2fs %d bytes model=%s -> %s (%s)" % (
+                rid, dur, len(pcm), use_model, "OK" if ok else "ERR",
                 payload.decode("utf-8", "replace")[:80]), file=sys.stderr, flush=True)
         out = "\n<<STTRESP %s %s %s\n" % (rid, "OK" if ok else "ERR", b64e(payload))
         ser.write(out.encode("ascii"))
@@ -327,7 +346,7 @@ def handle_stt(line: str, mock: bool, ser: serial.Serial, stt_model: str, stt_ur
 
 
 def handle_line(line: str, mock: bool, ser: serial.Serial, stream: bool = True,
-                stt_model: str = "whisper-1", stt_url: str = "", stt_key: str = "",
+                stt_model: str = "", stt_url: str = "", stt_key: str = "",
                 stt_mock_text: str = "Mock voice request: ping the network") -> bool:
     if handle_stt(line, mock, ser, stt_model, stt_url, stt_mock_text, stt_key):
         return True
@@ -367,9 +386,10 @@ def main() -> int:
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--mock", action="store_true", help="answer with simulated OpenAI responses")
     ap.add_argument("--no-stream", action="store_true", help="disable upstream SSE streaming (no <<LLMTOK)")
-    ap.add_argument("--stt-model", default="whisper-1", help="speech-to-text model for /audio/transcriptions")
-    ap.add_argument("--stt-url", default="", help="override the STT endpoint URL (default: derive from chat URL)")
-    ap.add_argument("--stt-key", default="", help="API key for the STT endpoint (default: use the device LLM key)")
+    ap.add_argument("--stt-model", default="",
+                    help="override the device STT model (default: device value or whisper-1)")
+    ap.add_argument("--stt-url", default="", help="override the device STT endpoint URL")
+    ap.add_argument("--stt-key", default="", help="override the device STT API key")
     ap.add_argument("--stt-mock-text", default="Mock voice request: ping the network",
                     help="transcript returned for voice input when --mock is set")
     args = ap.parse_args()

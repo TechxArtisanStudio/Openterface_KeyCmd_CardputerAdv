@@ -2,9 +2,11 @@
 //
 // No WiFi stack is linked (it does not fit the M5Launcher app partition
 // together with libssh2/mbedTLS). Endpoint configuration is stored in NVS
-// (kmcomp keys llmUrl / llmModel / llmKey) and requests are carried over the
-// USB-CDC serial link to tools/llm_bridge.py on the host, which performs the
-// real HTTPS request to an OpenAI-compatible /chat/completions endpoint.
+// (kmcomp keys llmUrl / llmModel / llmKey plus voice STT overrides sttUrl /
+// sttModel / sttKey) and requests are carried over the USB-CDC serial link to
+// tools/llm_bridge.py on the host, which performs the real HTTPS request to
+// an OpenAI-compatible /chat/completions endpoint (and, for voice input, an
+// /audio/transcriptions endpoint).
 //
 // When url is "mock" (the default, no credentials) the client builds a local
 // simulated chat-completion response and runs it through the exact same
@@ -25,6 +27,10 @@ class LlmClient {
   String url;
   String model;
   String key;
+  // Voice STT overrides (empty sttUrl = derive from url; empty sttKey = use key).
+  String sttUrl;
+  String sttModel;
+  String sttKey;
 
   void begin();
   void load();
