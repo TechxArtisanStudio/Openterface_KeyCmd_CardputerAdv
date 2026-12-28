@@ -4,13 +4,16 @@ Plain ESP32-S3 app `.bin` for bmorcelli M5Launcher (no custom partition table;
 fits Launcher's `app0` at 0x10000, size 0x150000). Built with PlatformIO
 (arduino-esp32 core 4.0.0 / NimBLE) in `../cardputer-keymod`.
 
-- `keymod-companion.bin` — 1,205,552 B, flashed from M5Launcher's microSD app
-  slot (static RAM 90,748 B / 27.7%; Flash 1,168,495 B / 89.1%).
-  sha256 `11d3163db70d2a6e118116c535786e42efbe68f26a91771a1ddf8799b8e9530c`.
+- `keymod-companion.bin` — build artifact from `../cardputer-keymod`, not
+  tracked in git (build it locally); verified build was 1,205,552 B, flashed
+  from M5Launcher's microSD app slot (static RAM 90,748 B / 27.7%; Flash
+  1,168,495 B / 89.1%), sha256
+  `11d3163db70d2a6e118116c535786e42efbe68f26a91771a1ddf8799b8e9530c`.
 - `README.md` — this file.
 
 ## Install
-Copy `keymod-companion.bin` to the microSD card used by M5Launcher and install /
+Build `cardputer-keymod` (see the repository root `README.md`), copy the
+resulting `firmware.bin` to the microSD card used by M5Launcher and install /
 boot it from the Launcher menu (app slot). No factory merge binary needed.
 
 ## Screens
