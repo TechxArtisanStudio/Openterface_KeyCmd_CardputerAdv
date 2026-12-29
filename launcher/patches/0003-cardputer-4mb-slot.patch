@@ -1,0 +1,25 @@
+diff --git a/boards/m5stack-cardputer/platformio.ini b/boards/m5stack-cardputer/platformio.ini
+index fc2180e..ae5b783 100644
+--- a/boards/m5stack-cardputer/platformio.ini
++++ b/boards/m5stack-cardputer/platformio.ini
+@@ -11,7 +11,7 @@
+ [env:m5stack-cardputer]
+ board = esp32s3
+ board_build.arduino.memory_type = qio_qspi
+-board_build.partitions = support_files/custom_8Mb.csv
++board_build.partitions = support_files/custom_8Mb_4mb.csv
+ # board_build.partitions = support_files/custom_8Mb2.csv # debug
+ board_upload.flash_size = 8MB
+ board_upload.maximum_size = 8388608
+diff --git a/support_files/custom_8Mb_4mb.csv b/support_files/custom_8Mb_4mb.csv
+new file mode 100644
+index 0000000..fa6b44e
+--- /dev/null
++++ b/support_files/custom_8Mb_4mb.csv
+@@ -0,0 +1,6 @@
++# Single-slot 4 MB app layout for 8 MB flash (M5Launcher "KeyCmd" build)
++# Name,   Type, SubType, Offset,   Size, Flags
++nvs,      data, nvs,      0x9000,   0x5000,
++otadata,  data, ota,      0xE000,   0x2000,
++app0,     app,  test,     0x10000,  0x400000,
++coredump, data, coredump, 0x410000, 0x10000,

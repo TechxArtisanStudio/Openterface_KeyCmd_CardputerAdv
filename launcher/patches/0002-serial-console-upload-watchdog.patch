@@ -1,0 +1,14 @@
+diff --git a/src/serial_console.cpp b/src/serial_console.cpp
+index b71a27e..0da7b5b 100644
+--- a/src/serial_console.cpp
++++ b/src/serial_console.cpp
+@@ -494,6 +494,9 @@ static void handleFlashCommand(const String &name, uint32_t size, bool overwrite
+         }
+         written += got;
+         launcherConsolePrintf("ACK %u/%u\n", static_cast<unsigned>(written), static_cast<unsigned>(size));
++        // Feed IDLE0 on core 0: the serial console task pegs CPU0 while streaming a
++        // large app, which trips the task watchdog after ~30 s (KeyCmd 1.86 MB).
++        vTaskDelay(pdMS_TO_TICKS(1));
+     }
+     if (ok) ok = launcherRawUpdateEnd();
+     if (ok) ok = launcherPartitionWriteGeneratedTable(table, &error);

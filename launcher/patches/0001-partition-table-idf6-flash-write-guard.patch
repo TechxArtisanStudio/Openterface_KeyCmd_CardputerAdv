@@ -1,0 +1,60 @@
+diff --git a/src/partition_table_model.cpp b/src/partition_table_model.cpp
+index cdb695a..d7ff76d 100644
+--- a/src/partition_table_model.cpp
++++ b/src/partition_table_model.cpp
+@@ -8,6 +8,7 @@
+ #include <bootloader_common.h>
+ #include <cstring>
+ #include <esp_flash.h>
++#include <esp_flash_chips/esp_flash_types.h>
+ #include <esp_flash_partitions.h>
+ #include <esp_heap_caps.h>
+ #include <esp_ota_ops.h>
+@@ -493,6 +494,33 @@ bool launcherPartitionMigrateMovedData(
+     return true;
+ }
+ 
++namespace {
++// ESP-IDF 6.x flash API refuses (and, with CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS,
++// aborts on) erase/write requests that land outside the app image, including the
++// partition table at 0x8000. The Launcher legitimately rewrites the table, so
++// temporarily swap in an os_func copy without the region_protected hook.
++class LauncherFlashWriteGuard {
++public:
++    explicit LauncherFlashWriteGuard(esp_flash_t *chip) : chip_(chip) {
++        if (!chip_ || !chip_->os_func || !chip_->os_func->region_protected) return;
++        saved_ = chip_->os_func;
++        copy_ = *saved_;
++        copy_.region_protected = nullptr;
++        chip_->os_func = &copy_;
++    }
++    ~LauncherFlashWriteGuard() {
++        if (saved_) chip_->os_func = saved_;
++    }
++    LauncherFlashWriteGuard(const LauncherFlashWriteGuard &) = delete;
++    LauncherFlashWriteGuard &operator=(const LauncherFlashWriteGuard &) = delete;
++
++private:
++    esp_flash_t *chip_;
++    const esp_flash_os_functions_t *saved_ = nullptr;
++    esp_flash_os_functions_t copy_{};
++};
++} // namespace
++
+ bool launcherPartitionWriteGeneratedTable(const LauncherPartitionTable &table, String *error) {
+     HeapBuffer partitionTable = makeInternalBuffer(LAUNCHER_PARTITION_TABLE_SIZE);
+     HeapBuffer verifyTable = makeInternalBuffer(LAUNCHER_PARTITION_TABLE_SIZE);
+@@ -510,9 +538,11 @@ bool launcherPartitionWriteGeneratedTable(const LauncherPartitionTable &table, S
+     }
+ 
+     constexpr size_t kWriteChunk = 256;
++    LauncherFlashWriteGuard writeGuard(esp_flash_default_chip);
+     for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+-        esp_err_t err =
+-            esp_flash_erase_region(nullptr, LAUNCHER_PARTITION_TABLE_OFFSET, LAUNCHER_PARTITION_TABLE_SIZE);
++        esp_err_t err = esp_flash_erase_region(
++            esp_flash_default_chip, LAUNCHER_PARTITION_TABLE_OFFSET, LAUNCHER_PARTITION_TABLE_SIZE
++        );
+         if (err != ESP_OK) {
+             setError(error, "Could not erase partition table sector");
+             continue;

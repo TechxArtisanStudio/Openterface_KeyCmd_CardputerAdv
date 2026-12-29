@@ -1,0 +1,206 @@
+# M5Launcher for Cardputer-Adv with a single 4 MB app slot
+
+KeyCmd (WiFi + BLE + SSH + LLM/STT, ~1.8 MB) does not fit the stock
+M5Launcher `app0` slot (~1.25 MB), and building M5Launcher from source without
+the M5Launcher bootloader still leaves the slot too small. This directory holds
+everything needed to build and flash a **custom M5Launcher** for the
+Cardputer-Adv (8 MB flash) whose layout has **one 4 MB app slot**, so KeyCmd
+can be installed and launched from the M5Launcher menu like any other app.
+
+The image is a hybrid:
+
+| Region | Source |
+| --- | --- |
+| `0x0000..0x8000` bootloader | upstream `Launcher-2.9.1-cardputer.bin` (official release). Its `[boot]` hook shows the "Press the button to enter the Launcher!" bootscreen on power-on / deep-sleep reset and boots the selected app directly on every other reset. |
+| `0x8000..0x8C00` partition table | built from `partitions/custom_8Mb_4mb.csv` |
+| `0x8C00..0x10000` | `0xFF` (otadata at `0xE000..0x10000` blank → first boot stays in Launcher) |
+| `0x10000..` app | our M5Launcher build (upstream `d32bf1f`) with the patches in `patches/` |
+
+## Partition layout
+
+`partitions/custom_8Mb_4mb.csv`:
+
+```
+nvs,      data, nvs,      0x9000,   0x5000,
+otadata,  data, ota,      0xE000,   0x2000,
+app0,     app,  test,     0x10000,  0x400000,
+coredump, data, coredump, 0x410000, 0x10000,
+```
+
+* `0x10000..0x410000` (4 MB) is Launcher itself (`app0`, type `app`, subtype
+  `test`).
+* `0x420000..0x800000` (~3.9 MB) free for installed apps. When KeyCmd is
+  installed, the Launcher creates `keycmd` (`app/ota_0`) at `0x420000`,
+  1,900,544 B (1,856 KB), marks it BOOT; free space afterwards is
+  `0x5F0000`, 2,112 KB (enough for a second 1.8 MB app).
+* `nvs` (20 KB) holds `kmcomp` (KeyCmd settings), `nimble_bond` (BLE bonds)
+  and M5GFX/PHY data; the Launcher's BLE bond stash lives in its own `l_bonds`
+  namespace inside the same NVS partition, so flashing this image does **not**
+  erase KeyCmd settings.
+
+## Patches (in `patches/`, apply to M5Stick-Launcher `d32bf1f`)
+
+1. `0001-partition-table-idf6-flash-write-guard.patch` — ESP-IDF 6.x refuses
+   (and, with `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS=y`, aborts on) flash
+   erase/write outside the running app. M5Launcher legitimately rewrites the
+   partition table at `0x8000`, so `LauncherFlashWriteGuard` temporarily swaps
+   in an `os_func` copy with `region_protected = nullptr`.
+2. `0002-serial-console-upload-watchdog.patch` — `vTaskDelay(1)` after each
+   serial upload ACK: the console task pins CPU 0 while streaming a 1.8 MB app
+   and trips the task watchdog after ~30 s otherwise.
+3. `0003-cardputer-4mb-slot.patch` — points the `m5stack-cardputer` board env
+   at `support_files/custom_8Mb_4mb.csv` and adds that CSV.
+
+Local build-only edits to `platformio.ini` (not a patch because the path is
+machine specific; the build reuses the KeyCmd PlatformIO core and vendored
+platform instead of downloading packages):
+
+```diff
+-core_dir = .pio/core
++; core_dir = .pio/core  # use PLATFORMIO_CORE_DIR shared with KeyCmd build
+-platform = https://github.com/pioarduino/platform-espressif32/releases/download/61.04.00/platform-espressif32.zip
+-platform_packages = framework-arduinoespressif32-libs @ https://github.com/bmorcelli/myLibBuilder/releases/download/builds/launcher_v4_esp32-arduino-libs-20261201-132518.tar.gz
++platform = file:///ABS/PATH/cardputer-keymod/platform/espressif32
++; platform_packages disabled for local build: reuse cached framework-arduinoespressif32-libs 6.1.1
+ extra_scripts =
+-    pre:support_files/check_submodules.py
+     pre:support_files/prep_web_files.py
+```
+
+## Build and flash the Launcher image
+
+```sh
+# 1. get the upstream source and apply the patches
+git clone https://github.com/bmorcelli/M5Stick-Launcher /tmp/M5Stick-Launcher
+cd /tmp/M5Stick-Launcher && git checkout d32bf1f
+git apply /ABS/PATH/launcher/patches/0001-*.patch \
+          /ABS/PATH/launcher/patches/0002-*.patch \
+          /ABS/PATH/launcher/patches/0003-*.patch
+# 2. edit platformio.ini as shown above (shared .pio-core + local platform path)
+PLATFORMIO_CORE_DIR=/ABS/PATH/.pio-core /ABS/PATH/.venv/bin/pio run -e m5stack-cardputer
+# -> .pio/build/m5stack-cardputer/firmware.bin (1,525,968 B) + partitions.bin
+
+# 3. download the official Cardputer release bin (2.9.1) for the bootloader
+#    -> /tmp/Launcher-2.9.1-cardputer.bin (1,422,720 B, sha256 2adff1ad…acb024)
+
+# 4. build the hybrid image (expects sha256 0f5f0af0…b85e9d for this build)
+python3 /ABS/PATH/launcher/tools/make_hybrid.py \
+  --base /tmp/Launcher-2.9.1-cardputer.bin \
+  --app /tmp/M5Stick-Launcher/.pio/build/m5stack-cardputer/firmware.bin \
+  --partitions /tmp/M5Stick-Launcher/.pio/build/m5stack-cardputer/partitions.bin \
+  -o m5launcher-cardputer-4mb.bin
+
+# 5. flash the whole image at 0x0 (bootloader + table + app)
+.venv/bin/python .pio-core/packages/tool-esptoolpy/esptool.py --chip esp32s3 \
+  -p /dev/cu.usbmodem21101 -b 921600 write_flash 0x0 m5launcher-cardputer-4mb.bin
+```
+
+`make_hybrid.py` prints the resulting partition table and sha256 and refuses
+an app larger than the 4 MB slot.
+
+## Install KeyCmd into a Launcher slot
+
+After the Launcher image is flashed, the device boots to the Launcher
+bootscreen (5 s timer, or press any key / `SelPress`), and `otadata` is blank so
+it waits in the Launcher.
+
+**Over the Launcher serial console** (recommended; keeps the Launcher-managed
+slot, boot flag and BLE bond stash consistent):
+
+```sh
+# device must be sitting at "Press the button to enter the Launcher!"
+launcher/tools/lc_upload.py cardputer-keymod/.pio/build/m5stack-cardputer/firmware.bin \
+  --name KeyCmd --mode firmware
+# later, to replace the app in place:
+launcher/tools/lc_upload.py .../firmware.bin --name KeyCmd --mode overwrite
+```
+
+The uploader waits for the bootscreen, sends `nav SelPress`, runs
+`flash firmware KeyCmd <size>`, streams the image in 2048-byte chunks waiting
+for each `ACK n/<size>`, then captures the boot log of the rebooted KeyCmd.
+
+What the Launcher does on `flash firmware` (observed on device):
+
+* creates `keycmd` (`app/ota_0`, 1,900,544 B) at `0x420000`, marks it BOOT,
+  writes otadata;
+* swaps the live `nimble_bond` records into its own `l_bonds` stash keyed by
+  app label and restores the target's stash when booting by label
+  (`launcherBootAppByLabel` → `launcherBleBondsSwitchTo`), so pairing/bonds
+  survive launching from the Launcher menu.
+
+**Or directly with esptool** (fast path used during bring-up):
+
+```sh
+.venv/bin/python .pio-core/packages/tool-esptoolpy/esptool.py --chip esp32s3 \
+  -p /dev/cu.usbmodem21101 -b 921600 write_flash 0x420000 \
+  cardputer-keymod/.pio/build/m5stack-cardputer/firmware.bin
+```
+
+This bypasses the Launcher's bond stash swap and its slot registry, so prefer
+the console upload for normal installs.
+
+## Verified on hardware (Cardputer-Adv, MAC b8:1f:3f:71:fc:a0, 2026-12-29)
+
+* Hybrid image 1,591,504 B, sha256
+  `0f5f0af0827ea811ad725113505293013f3917f2bc57996ece9d23efb9b85e9d`,
+  flashed at `0x0`; Launcher `version` → `Launcher dev`, console responds at
+  115200 with DTR/RTS = False.
+* `partitions` after installing KeyCmd (through Launcher serial upload):
+
+  ```
+  nvs  data/nvs  @0x009000  0x005000  (20 KB)
+  otadata data/ota @0x00E000 0x002000 (8 KB)
+  app0 app/test  @0x010000  0x400000  (4096 KB)   # Launcher
+  coredump data/coredump @0x410000 0x010000 (64 KB)
+  keycmd app/ota_0 @0x420000 0x1D0000 (1856 KB)  <-- BOOT
+  <free> @0x5F0000 0x210000 (2112 KB)
+  ```
+
+  Flash size 8 MB.
+* Booting KeyCmd (slot `0x420000`, 1,860,368 B, sha256
+  `dffe3ee8…495b43b`): BLE bonded reconnect to KeyMod (`<keymod-mac>`)
+  succeeds (`[km] bonding done ok=1`, `[km] ready rssi=-57 mtu=247
+  noRsp=1`), WiFi station connects (`[wifi] got_ip <bench-ip> rssi=-32`),
+  heap 87 KB free / 36,852 B largest block, heartbeat frames and KeyMod
+  `[rx]` frames keep incrementing with `txerr=0`.
+* Boot routing observed: power-on/deep-sleep reset → Launcher bootscreen;
+  Launcher timeout / `SelPress` → Launcher menu; Launcher `reboot` or
+  KeyCmd-selected boot → KeyCmd (`[boot] Turned on because … --> 12`).
+
+## Serial console reference (Launcher, always on, 115200 8N1)
+
+Commands (`launcher/tools/lc_cmd.py "<cmd>"`):
+
+* `help`, `version`, `whoami`
+* `nav NextPress|PrevPress|SelPress|EscPress|UpPress|DownPress` — emulates
+  key presses; `SelPress` on the bootscreen enters the menu.
+* `partitions`; `partition create|delete|deleteall|edit …`
+* `flash firmware|overwrite <name> <size>` — binary upload (see above)
+* `wifi …`, `settings get`, `settings set <json>` (e.g. `bootToApp`,
+  `bootTimer`), `calibrate`, `reboot`
+
+Notes:
+
+* Open the port with DTR/RTS **not** asserted (`dtr=False, rts=False`,
+  or `dtr=True, rts=False` also works for the Launcher); toggling them resets
+  the ESP32-S3 via USB-Serial/JTAG into the selected app.
+* A software reset (Launcher `reboot`, `ESP.restart`) boots straight into the
+  selected app (`keycmd`) — the bootscreen only appears on power-on or
+  deep-sleep reset. Replug USB to get back to the Launcher.
+* On the Cardputer-Adv native USB-Serial/JTAG port, deep sleep drops the USB
+  device; the host may reset the chip when the port re-enumerates.
+
+## Files
+
+```
+launcher/
+  README.md
+  partitions/custom_8Mb_4mb.csv
+  patches/0001-partition-table-idf6-flash-write-guard.patch
+  patches/0002-serial-console-upload-watchdog.patch
+  patches/0003-cardputer-4mb-slot.patch
+  tools/make_hybrid.py    hybrid image builder (bootloader + PT + app)
+  tools/lc_cmd.py         send one command to the Launcher serial console
+  tools/lc_upload.py      upload an app image over the Launcher serial console
+  tools/nvs_decode.py     decode an ESP-IDF NVS partition dump (strings, blobs)
+```

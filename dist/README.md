@@ -6,15 +6,24 @@ ESP32-S3 firmware for the Cardputer-Adv with a 7 MB `factory` partition
 stock M5Launcher `app0` slot (1.25 MB). Built with PlatformIO (arduino-esp32
 core 4.0.0 / NimBLE) in `../cardputer-keymod`. The UI is direct-draw
 (`KEYCMD_NO_BACKBUF=1`, no RGB332 back buffer / shadow) to keep heap for BLE +
-WiFi + one TLS session at the same time.
+WiFi + one TLS session at the same time. A custom M5Launcher with a single
+4 MB app slot is available in `../launcher/` (see below).
 
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
   (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
-  verified build is 1,925,440 B, sha256
-  `71b8ddd5055909baf5e8472b6ea8e121ec7d8142262e2389423a633a0cd558d4`
-  (app `firmware.bin` 1,859,904 B, static RAM 86,972 B / 26.5%, Flash
-  1,818,467 B / 21.7%).
+  verified build is 1,925,904 B, sha256
+  `bb949f23e26ab7225ca979f0f9c78863954d0bb7e8a702114c1ecee967582a7f`
+  (app `firmware.bin` 1,860,368 B, sha256
+  `dffe3ee8f755129c504108390f44fc0c48cd4661bbed11518d23807ca495b43b`,
+  static RAM 86,972 B / 26.5%; flash usage of the app slot 1,860,368 B).
+  The same `firmware.bin` is what gets installed into the M5Launcher slot.
+- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,860,368 B, sha256
+  `dffe3ee8…495b43b`), for the Launcher slot at `0x420000` / Launcher serial
+  upload. Not tracked in git.
+- `m5launcher-cardputer-4mb.bin` — custom hybrid M5Launcher image (1,591,504 B,
+  sha256 `0f5f0af0…b85e9d`), flash at `0x0`. Not tracked in git; rebuilt by
+  `../launcher/tools/make_hybrid.py`.
 - `README.md` — this file.
 
 ## Install
@@ -29,10 +38,18 @@ PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5st
 esptool.py --chip esp32s3 write_flash 0x0 cardputer-keymod/.pio/build/m5stack-cardputer/firmware.factory.bin
 ```
 
-The first flash replaces the partition table, so the M5Launcher microSD
-app-slot flow is no longer used (the old 1.25 MB app partition cannot hold the
-WiFi stack). WiFi credentials and all other settings are entered on the device
-and stored in NVS.
+The first flash replaces the partition table, so the stock M5Launcher layout
+(1.25 MB app slot, too small for the WiFi stack) is replaced by the 7 MB
+`factory` layout. WiFi credentials and all other settings are entered on the
+device and stored in NVS.
+
+**With M5Launcher:** flash the custom hybrid image from `../launcher/`
+(`m5launcher-cardputer-4mb.bin`, single 4 MB app slot) at `0x0`, then install
+KeyCmd into the Launcher-managed `keycmd` slot at `0x420000`
+(`launcher/tools/lc_upload.py firmware.bin --name KeyCmd` or
+`esptool write_flash 0x420000 firmware.bin`). The Launcher bootscreen appears
+on power-on and auto-boots the selected app after 5 s. See
+`../launcher/README.md`.
 
 ## Screens
 Tabs: **1** HID, **2** Macro, **3** Info, **4** SSH, **5** Agent.
@@ -456,6 +473,67 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   `~wifi tls <host> <port>`, `~stturl <url>` (override STT URL in RAM only),
   `~mem` (heap log + wifi stats).
 
+## M5Launcher — custom single-slot 4 MB build + BLE reconnect fix (verified 2026-12-29)
+- **BLE bonded-reconnect fix** (`src/keymod.cpp` / `keymod.h`): on a bonded
+  reconnect the KeyMod (peripheral firmware `APP/peripheral.c`) sends a Slave
+  Security Request ~400 ms after connect; if the central also calls
+  `ble_gap_security_initiate` immediately, the controller finishes encryption
+  with the stored LTK but NimBLE never raises `BLE_GAP_EVENT_ENC_CHANGE`, so
+  `onAuthenticationComplete` never fires and KeyCmd sat in `Bonding` until its
+  15 s timeout (`fail("pairing timeout")`, `reason=0x16`). Fix:
+  * wait `KMD_SEC_DELAY = 700 ms` after connect before calling
+    `secureConnection()` (let the peripheral initiate first);
+  * in `Bonding`, poll `ble_gap_conn_find(_connHandle, &d)` and treat
+    `d.sec_state.encrypted` as a successful auth restore when no auth callback
+    arrived;
+  * log `[km] security timeout` on the timeout path.
+  Verified on fresh NVS and across resets: `[km] bonding done ok=1` ~1 s after
+  connect, `[km] discovered tx=1 rx=1`, `[km] ready rssi=-57 mtu=247 noRsp=1`,
+  WiFi `got_ip <bench-ip> rssi=-32`, heartbeat frames incrementing,
+  `txerr=0`, heap ~87 KB free / 36.8 KB largest block.
+- **Custom M5Launcher** (`../launcher/`): upstream M5Launcher 2.9.1 bootloader
+  keeps the "Press the button to enter the Launcher!" bootscreen on power-on /
+  deep-sleep reset and boots the selected app directly on other resets. Our
+  patched Launcher app (upstream `d32bf1f`, built as `Launcher dev`) uses
+  `custom_8Mb_4mb.csv`: `nvs` 20 KB, `otadata` 8 KB, `app0 app/test` 4 MB at
+  `0x10000` (Launcher itself), `coredump` 64 KB at `0x410000`; free
+  `0x420000..0x800000`.
+  * Hybrid image `launcher_hybrid_4mb.bin` 1,591,504 B, sha256
+    `0f5f0af0827ea811ad725113505293013f3917f2bc57996ece9d23efb9b85e9d`
+    (bootloader from `Launcher-2.9.1-cardputer.bin` + custom table + patched
+    app `firmware.bin` 1,525,968 B), reproducible with
+    `launcher/tools/make_hybrid.py`.
+  * Launcher patches: `LauncherFlashWriteGuard` in
+    `partition_table_model.cpp` (ESP-IDF 6.x `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS`
+    aborts partition-table rewrites at `0x8000` because the region is outside
+    the running app; the guard swaps in an `os_func` copy with
+    `region_protected = nullptr`); `vTaskDelay(1)` after each serial upload
+    ACK in `serial_console.cpp` (task watchdog tripped during a 1.86 MB
+    upload); board env pointed at the 4 MB CSV.
+  * Installed KeyCmd over the Launcher serial console
+    (`flash firmware KeyCmd 1860368`, 2048-byte chunks, per-chunk ACK):
+    Launcher created `keycmd` `app/ota_0` at `0x420000`, 1,900,544 B
+    (1,856 KB), marked BOOT; free `<free>` at `0x5F0000`, 2,112 KB; `version`
+    → `Launcher dev`.
+  * Boot verification: power-on bootscreen → 5 s timeout / `SelPress` →
+    Launcher menu / auto-boot selected app; Launcher `reboot` or direct boot
+    shows `[boot] Turned on because … --> 12` and KeyCmd starts with BLE
+    connected + WiFi associated. Launcher serial console works at 115200 with
+    DTR/RTS not asserted (`nav SelPress` enters the menu, disarms the timer).
+  * Launcher BLE bonds: live `nimble_bond` records are stashed by the Launcher
+    in `l_bonds` keyed by app label on `launcherBootAppByLabel`. Installing
+    via the serial console keeps the stash in sync; direct `esptool
+    write_flash 0x420000` bypasses it. KeyCmd's `kmcomp` NVS settings survive
+    the Launcher install (NVS partition unchanged).
+- Note: KeyCmd's own serial console (`handleSerialConsole()` key commands)
+  did not receive host writes over USB-Serial/JTAG in this session (only
+  `[hb]`/log output was seen; DTR/RTS combinations tried); bench operations
+  were done via esptool NVS backup/restore instead. Not a Launcher issue — the
+  Launcher console receives input fine on the same port.
+- Note: the 4 MB Launcher's `app0` slot is Launcher itself; KeyCmd lives in
+  the `keycmd` OTA slot. Flashing the standalone 7 MB `firmware.factory.bin`
+  at `0x0` overwrites the partition table and removes the Launcher layout.
+
 ## Serial bench console (Cardputer USB-C, 115200)
 `i` info/bonds/ECM · `a` tap 'a' · `f` tap F20 · `v/d` vol± · `p` play/pause ·
 `m` mouse +60 px · `b` run built-in `hello` · `c` connect to the unnamed FFF0
@@ -479,7 +557,7 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
 `~g0`, `~imu`, `~gyro <gx> <gy> <gz>`, `~gyro off|sens|inv`, `~mem`,
 `~wifi …` / `~stturl <url>` as listed in the WiFi section, `~<key>`).
 
-## Verified on the bench (2026-12-25 → 2026-12-28)
+## Verified on the bench (2026-12-25 → 2026-12-29)
 - Boot → scan finds KeyMod `<keymod-mac-1>` (-58 dBm, attached to the Mac as USB
   "Openterface Target") and a farther `<keymod-mac-2>` (-75 dBm).
 - Pair/bond `auth complete ok=1`, GATT `tx=1 rx=1`, MTU 60, write-no-response.
@@ -877,8 +955,12 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   with HTTP 401, refresh the key in `STT Key`. A physical finger test of the
   mic while speaking directly into the Cardputer (instead of playing speech
   through the host speakers) is still worth doing.
-- Partition: 7 MB `factory` layout, image uses 1,818,467 B of 7,340,032 B
-  (~24.8%); the old 1.25 MB M5Launcher app slot is no longer used.
+- Partition: 7 MB `factory` layout, image uses 1,860,368 B of 7,340,032 B
+  (~25.3%) for the standalone install; with the custom M5Launcher
+  (`../launcher/`) KeyCmd uses 1,860,368 B of the 1,900,544 B `keycmd`
+  (`app/ota_0`) slot at `0x420000` (2.2% free), while Launcher occupies the
+  4 MB `app0` partition. The stock 1.25 MB M5Launcher app slot is still too
+  small.
 - Terminal: 16 colours only (256/truecolour approximated), 128-line
   scrollback, 40×15 cells, no underline/blink attributes.
 - SSH form, LLM/STT config and WiFi credentials are persisted in plain-text
