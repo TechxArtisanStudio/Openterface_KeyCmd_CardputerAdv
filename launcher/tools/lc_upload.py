@@ -37,6 +37,10 @@ def main():
     ap.add_argument("--port", default="/dev/cu.usbmodem21101")
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--pace-ms", type=int, default=40, help="delay after each ACK")
+    ap.add_argument("--start-delay-ms", type=int, default=3000,
+                    help="delay after READY before the first chunk; the Launcher "
+                         "erases the target slot first and drops bytes that arrive "
+                         "while it is busy (observed on the official 3.1.0 build)")
     ap.add_argument("--boot-log", default="/tmp/keycmd_boot_after_launcher.log")
     args = ap.parse_args()
 
@@ -111,6 +115,8 @@ def main():
     if not ready:
         print("no READY received")
         sys.exit(3)
+    if args.start_delay_ms > 0:
+        time.sleep(args.start_delay_ms / 1000.0)
 
     sent = acked = 0
     t0 = time.time()

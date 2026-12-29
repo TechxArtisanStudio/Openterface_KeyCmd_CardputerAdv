@@ -1,11 +1,67 @@
-# M5Launcher for Cardputer-Adv with a single 4 MB app slot
+# M5Launcher on Cardputer-Adv: official 3.1.0 path (preferred) + optional custom 4 MB build
 
-KeyCmd (WiFi + BLE + SSH + LLM/STT, ~1.8 MB) does not fit the stock
-M5Launcher `app0` slot (~1.25 MB), and building M5Launcher from source without
-the M5Launcher bootloader still leaves the slot too small. This directory holds
-everything needed to build and flash a **custom M5Launcher** for the
-Cardputer-Adv (8 MB flash) whose layout has **one 4 MB app slot**, so KeyCmd
-can be installed and launched from the M5Launcher menu like any other app.
+## Preferred: stock M5Launcher 3.1.0 — no custom Launcher needed (verified 2026-12-29)
+
+The stock Launcher's `app0` slot (`0x150000`, 1.31 MB) only holds the Launcher
+itself. Installed apps are placed in OTA slots that the Launcher creates on
+demand in the free flash region (`launcherPartitionCreateOtaApp` /
+`launcherSelectInstallLayout`), so the 1.86 MB KeyCmd app fits there fine.
+
+Verified procedure on the Cardputer-Adv (8 MB):
+
+1. Flash official `Launcher-m5stack-cardputer.bin` (release 3.1.0,
+   1,386,928 B, sha256 `5f3f74c8…ecb25a`) at `0x0`. To keep existing NVS
+   settings, write `0x0..0x9000` (bootloader + partition table) and
+   `0x10000..` (app) separately; the merged image has `0xFF` over the NVS
+   region, so a blind whole-file write at `0x0` would wipe it.
+2. At the Launcher bootscreen (`Press the button to enter the Launcher!`),
+   install the app-only image:
+
+```sh
+.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode firmware
+# upgrade later, same slot:
+.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode overwrite
+```
+
+The Launcher's WUI or SD-card install works with the same `keycmd-app.bin`
+(not exercised here: no SD card inserted; WebUI not tested).
+
+Observed results:
+
+| Item | Result |
+| --- | --- |
+| Launcher version | `Launcher 3.1.0` |
+| Default layout | `app0` 0x10000/0x150000, `coredump` 0x160000/0x10000, free 0x170000..0x800000 (6720 KB) |
+| After install | `keycmd` `app/ota_0` @ `0x170000`, size `0x1D0000` (1856 KB), marked `<-- BOOT`; free `0x340000..0x800000` = 4864 KB (4.75 MB) |
+| Slot content | byte-identical to `dist/keycmd-app.bin` (`dffe3ee8…495b43b`) |
+| otadata | points to `ota_0`, entry identical to the previous custom-layout state |
+| NVS | all `kmcomp` items intact (WiFi SSID/pass, LLM/STT URL+keys, SSH host); Launcher added `l_apps/keycmd*`, `l_bonds/owner=keycmd`, `launcher/last_app=KeyCmd` |
+| KeyCmd boot | `[km] ready rssi=-58 mtu=247`, `bonding done ok=1` (no re-pair), WiFi `got_ip <bench-ip> rssi=-32`, heap ~88 KB, `frames` increasing with `txerr=0` |
+| Upgrade (`--mode overwrite`) | same single slot reused at `0x170000` (no duplicate partition), content matches `keycmd-app.bin` again, KeyCmd reboots with bond + WiFi intact |
+| Serial upload speed | default `--pace-ms 40` took 57.5 s on official 3.1.0 with no watchdog reset |
+| Host-side gotcha | first chunk must wait until the slot erase finishes: `--start-delay-ms 3000` (now the default). 1.5 s was too short → device replied `ERR Stream read timeout` and dropped the chunk. |
+
+Notes:
+- Use `keycmd-app.bin` (app-only). Do **not** install `dist/keycmd.bin` (the
+  merged 7 MB factory image) through the Launcher: it carries its own
+  bootloader + partition table and is only for standalone USB flashing.
+- Entering the Launcher menu requires a power-on/deep-sleep reset; ordinary
+  resets (USB serial, watchdog, `reboot`) boot the selected app directly.
+- The official 3.1.0 serial upload did **not** trip the task watchdog even at
+  57 s (patch 0002 below was only needed for our locally built Launcher from
+  the KeyCmd platform config, where the same upload tripped it after ~30 s).
+- Old data from a previous custom layout may remain in the new free region
+  (e.g. the old `0x420000` slot); the Launcher ignores unpartitioned bytes and
+  new slots overwrite them.
+
+## Optional custom build: self-built Launcher with a single 4 MB app slot
+
+This directory also holds everything needed to build and flash a **custom
+M5Launcher** for the Cardputer-Adv (8 MB flash) whose layout has **one 4 MB
+app slot**. It is only needed if you build the Launcher from source with the
+KeyCmd platform (our local Launcher build is ~1.53 MB, larger than the stock
+1.31 MB `app0`), or want the serial-upload watchdog fix baked in. The stock
+official binary above is the recommended path for KeyCmd users.
 
 The image is a hybrid:
 

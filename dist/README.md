@@ -1,13 +1,22 @@
 # KeyCmd — M5Stack Cardputer-Adv (BLE + WiFi, 7 MB factory image)
 
-ESP32-S3 firmware for the Cardputer-Adv with a 7 MB `factory` partition
-(`partitions.csv`: `nvs` 0x9000/0x5000, `phy_init` 0xe000/0x1000, `factory`
-0x10000/0x700000), because the WiFi-enabled image (~1.8 MB) no longer fits the
-stock M5Launcher `app0` slot (1.25 MB). Built with PlatformIO (arduino-esp32
-core 4.0.0 / NimBLE) in `../cardputer-keymod`. The UI is direct-draw
+ESP32-S3 firmware for the Cardputer-Adv. Built with PlatformIO (arduino-esp32
+core 4.0.0 / NimBLE) in `../cardputer-keymod` and shipped in two layouts:
+
+- **Standalone:** custom 7 MB `factory` partition (`partitions.csv`: `nvs`
+  0x9000/0x5000, `phy_init` 0xe000/0x1000, `factory` 0x10000/0x700000), flash
+  `keycmd.bin` at `0x0`.
+- **M5Launcher (verified with official 3.1.0, 2026-12-29):** flash the stock
+  `Launcher-m5stack-cardputer.bin` at `0x0` and install the app-only
+  `keycmd-app.bin` into a Launcher-managed OTA slot (the stock Launcher
+  creates `keycmd` `app/ota_0` at `0x170000`, size `0x1D0000`, leaving
+  4.75 MB free). No custom Launcher is needed. The optional custom 4 MB-slot
+  hybrid in `../launcher/` (for self-built Launcher variants) is kept as an
+  offline bundle.
+
+The UI is direct-draw
 (`KEYCMD_NO_BACKBUF=1`, no RGB332 back buffer / shadow) to keep heap for BLE +
-WiFi + one TLS session at the same time. A custom M5Launcher with a single
-4 MB app slot is available in `../launcher/` (see below).
+WiFi + one TLS session at the same time.
 
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
@@ -17,13 +26,14 @@ WiFi + one TLS session at the same time. A custom M5Launcher with a single
   (app `firmware.bin` 1,860,368 B, sha256
   `dffe3ee8f755129c504108390f44fc0c48cd4661bbed11518d23807ca495b43b`,
   static RAM 86,972 B / 26.5%; flash usage of the app slot 1,860,368 B).
-  The same `firmware.bin` is what gets installed into the M5Launcher slot.
+  For standalone USB flashing only — **do not** feed it to M5Launcher.
 - `keycmd-app.bin` — app-only image (`firmware.bin`, 1,860,368 B, sha256
-  `dffe3ee8…495b43b`), for the Launcher slot at `0x420000` / Launcher serial
-  upload. Not tracked in git.
-- `m5launcher-cardputer-4mb.bin` — custom hybrid M5Launcher image (1,591,504 B,
-  sha256 `0f5f0af0…b85e9d`), flash at `0x0`. Not tracked in git; rebuilt by
-  `../launcher/tools/make_hybrid.py`.
+  `dffe3ee8…495b43b`), the file to install into M5Launcher (WUI / SD card /
+  serial upload; slot address is chosen by the Launcher, `0x170000` under
+  official 3.1.0). Not tracked in git.
+- `m5launcher-cardputer-4mb.bin` — optional custom hybrid M5Launcher image
+  (1,591,504 B, sha256 `0f5f0af0…b85e9d`), flash at `0x0`. Not tracked in
+  git; rebuilt by `../launcher/tools/make_hybrid.py`.
 - `README.md` — this file.
 
 ## Install
@@ -38,17 +48,33 @@ PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5st
 esptool.py --chip esp32s3 write_flash 0x0 cardputer-keymod/.pio/build/m5stack-cardputer/firmware.factory.bin
 ```
 
-The first flash replaces the partition table, so the stock M5Launcher layout
-(1.25 MB app slot, too small for the WiFi stack) is replaced by the 7 MB
-`factory` layout. WiFi credentials and all other settings are entered on the
-device and stored in NVS.
+The first flash replaces the partition table, so any stock M5Launcher layout
+is replaced by the 7 MB `factory` layout. WiFi credentials and all other
+settings are entered on the device and stored in NVS.
 
-**With M5Launcher:** flash the custom hybrid image from `../launcher/`
-(`m5launcher-cardputer-4mb.bin`, single 4 MB app slot) at `0x0`, then install
-KeyCmd into the Launcher-managed `keycmd` slot at `0x420000`
-(`launcher/tools/lc_upload.py firmware.bin --name KeyCmd` or
-`esptool write_flash 0x420000 firmware.bin`). The Launcher bootscreen appears
-on power-on and auto-boots the selected app after 5 s. See
+**With M5Launcher (recommended, verified with official 3.1.0):**
+1. Flash the official `Launcher-m5stack-cardputer.bin` (release 3.1.0) at
+   `0x0` with esptool. To keep existing settings, write only the bootloader +
+   partition table (`0x0..0x9000`) and the app (`0x10000..`); the NVS region
+   `0x9000..0xE000` is untouched.
+2. While the Launcher shows `Press the button to enter the Launcher!`, install
+   the app-only image (also works from the Launcher's WUI or SD card menu):
+
+```sh
+.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode firmware
+# upgrade later (reuses the same slot):
+.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode overwrite
+```
+
+The official Launcher creates `keycmd` (`app/ota_0`) at `0x170000`, size
+`0x1D0000` (1,856 KB aligned), leaving `0x340000..0x800000` = 4.75 MB free for
+other apps. `lc_upload.py` waits 3 s after `READY` before streaming: the
+Launcher erases the target slot first and drops bytes that arrive during the
+erase (first chunk otherwise lost → `ERR Stream read timeout`).
+
+The optional custom 4 MB-slot hybrid from `../launcher/`
+(`m5launcher-cardputer-4mb.bin`) is only needed for self-built Launcher
+variants; KeyCmd then lands at `0x420000` in the same way. See
 `../launcher/README.md`.
 
 ## Screens
@@ -472,6 +498,41 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   `~wifi <ssid> <pass>` (RAM only), `~wifi tcp <ip> <port>`,
   `~wifi tls <host> <port>`, `~stturl <url>` (override STT URL in RAM only),
   `~mem` (heap log + wifi stats).
+
+## M5Launcher — official 3.1.0 install (verified 2026-12-29)
+
+- Flashed official `Launcher-m5stack-cardputer.bin` (release 3.1.0, 1,386,928 B,
+  sha256 `5f3f74c8…ecb25a`) as `0x0..0x9000` + `0x10000..` so the NVS region
+  (`0x9000..0xE000`) stayed untouched. Serial: `Launcher 3.1.0`; default table
+  `app0` 0x10000/0x150000 + `coredump` 0x160000/0x10000 + free 0x170000..0x800000
+  (6720 KB).
+- `lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode firmware` (fast pace,
+  then default `--pace-ms 40` during the upgrade test): Launcher created
+  `keycmd` `app/ota_0` @ `0x170000`, size `0x1D0000`, `<-- BOOT`, free
+  `0x340000..0x800000` (4864 KB = 4.75 MB). Slot content byte-identical to
+  `dist/keycmd-app.bin` (`dffe3ee8…495b43b`). `otadata` entry same encoding as
+  the old custom layout.
+- NVS after install: all 17 `kmcomp` items unchanged (WiFi, LLM/STT, SSH);
+  Launcher added `l_apps/keycmd`, `l_apps/n_keycmd`, `l_apps/p_keycmd`,
+  `l_bonds/owner=keycmd`, `launcher/last_app=KeyCmd`.
+- KeyCmd boot after install: `[km] ready rssi=-58 mtu=247`, `bonding done ok=1`
+  (no re-pair), WiFi `got_ip <bench-ip> rssi=-32`, heap ~88 KB, `frames`
+  incrementing with `txerr=0`; `~shot` captured the HID screen
+  (`KM -53dB USB:ON FW6`, `HID PASSTHROUGH`).
+- Upgrade test: invalidated the slot (erased first 8 KB at `0x170000`) so the
+  Launcher booted, then `--mode overwrite` at default pace (57.5 s): reused
+  the single `keycmd` slot at `0x170000` (no duplicate), content matches again,
+  KeyCmd rebooted with bond (`bonding done ok=1`) + WiFi `got_ip` intact.
+- Host fix: `lc_upload.py` now waits `--start-delay-ms 3000` after `READY`
+  before sending the first chunk. Without it the Launcher's slot erase drops
+  the first 2048-byte chunk → `ERR Stream read timeout` (seen with 0 ms and
+  1.5 s waits; 3.0 s works). Official 3.1.0 handled the 57.5 s upload without a
+  watchdog reset (unlike the locally built Launcher, where patch 0002 is
+  still needed).
+- Not exercised: Launcher WUI and SD-card install (no SD card inserted; mount
+  reported `Failed to mount SDCARD`), and app switching through the on-screen
+  menu (needs a physical power-on reset to reach the bootscreen).
+- Earlier custom 4 MB build details below remain valid as an optional variant.
 
 ## M5Launcher — custom single-slot 4 MB build + BLE reconnect fix (verified 2026-12-29)
 - **BLE bonded-reconnect fix** (`src/keymod.cpp` / `keymod.h`): on a bonded

@@ -53,7 +53,7 @@ cardputer-keymod/        PlatformIO firmware project (env: m5stack-cardputer)
   tools/llm_bridge.py    host-side LLM/STT bridge (serial <-> OpenAI-compatible HTTP/SSE + /audio/transcriptions)
   platformio.ini, boards/, partitions.csv
 tools/                   bench / test helpers (serial harness, test SSH server, TCP relay)
-launcher/                custom single-slot 4 MB M5Launcher build (hybrid image, patches, serial upload tools)
+launcher/                optional custom single-slot 4 MB M5Launcher build + serial upload tools (lc_upload/lc_cmd for official Launcher too)
 dist/README.md           detailed feature notes and hardware verification log
 ```
 
@@ -75,20 +75,32 @@ PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5st
   -t upload --upload-port /dev/cu.usbmodem21101
 ```
 
-The build uses a custom 7 MB `factory` partition (`partitions.csv`) instead of
-the stock M5Launcher `app0` slot, because the WiFi-enabled image (~1.8 MB)
-no longer fits that 1.25 MB slot. Flash `firmware.factory.bin` at `0x0` for a
-standalone install (no Launcher).
+The build uses a custom 7 MB `factory` partition (`partitions.csv`) for a
+standalone install: flash `firmware.factory.bin` at `0x0` (no Launcher).
 
-To keep M5Launcher as the app launcher, use the custom build in `launcher/`:
-a single-slot 4 MB partition table (`nvs` 20 KB, `otadata` 8 KB, `app0`
-4 MB at `0x10000`, `coredump` 64 KB) combined with the upstream M5Launcher
-2.9.1 bootloader. KeyCmd is then installed into a Launcher-managed slot
-(`keycmd`, `0x420000`, 1,856 KB) either over the Launcher serial console
-(`launcher/tools/lc_upload.py`) or with `esptool write_flash 0x420000
-firmware.bin`; the Launcher bootscreen appears on power-on and auto-boots the
-selected app after 5 s. See `launcher/README.md` for the build, patches and
-verified partition/console output.
+**With M5Launcher (verified 2026-12-29, official 3.1.0 — no custom Launcher needed):**
+the stock Launcher's `app0` slot (1.31 MB) only holds the Launcher itself;
+installed apps get their own OTA slots created on demand in the free flash
+area. Flash the official `Launcher-m5stack-cardputer.bin` (3.1.0) at `0x0`,
+then install the app-only image into a Launcher-managed slot:
+
+```sh
+# Launcher must be sitting at "Press the button to enter the Launcher!"
+.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode firmware
+# later upgrades reuse the same slot:
+.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode overwrite
+```
+
+(Or use the Launcher's WUI / SD-card install with the same `keycmd-app.bin`.)
+Verified result: `keycmd` (`app/ota_0`) created at `0x170000`, size `0x1D0000`
+(1,856 KB), remaining free space `0x340000..0x800000` = 4.75 MB; KeyCmd boots
+with its NVS settings (WiFi, LLM/STT, SSH, BLE bonds) intact and reconnects to
+KeyMod with `bonding done ok=1`, WiFi `got_ip <bench-ip>`. Do **not** feed
+the merged `keycmd.bin` (factory image) to the Launcher — use `keycmd-app.bin`.
+
+The custom build in `launcher/` (single-slot 4 MB hybrid, self-built Launcher
++ official 2.9.1 bootloader) remains available as an optional offline bundle /
+for self-built Launcher variants; see `launcher/README.md`.
 
 All third-party libraries and the PlatformIO platform are vendored so the
 project builds without fetching from upstream registries; the platform copy in

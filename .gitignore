@@ -21,3 +21,6 @@ cardputer-keymod/lib/*/.github/
 
 # Upstream example certs/samples in vendored platform
 cardputer-keymod/platform/espressif32/examples/
+
+# Generated manual figures (regenerate with docs/keycmd-manual/make_figs.py)
+docs/keycmd-manual/out/
