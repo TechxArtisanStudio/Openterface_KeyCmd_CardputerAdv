@@ -1,6 +1,7 @@
 #include "keymod.h"
 
 #include <Preferences.h>
+#include <host/ble_gap.h>
 
 KeyModClient KM;
 
@@ -219,16 +220,37 @@ void KeyModClient::loop() {
     _authOk = false;
     _phaseAt = now;
     _state = Bonding;
-    BTStatus s2 = _client.secureConnection();
-    Serial.printf("[km] secureConnection -> %d\n", (int)s2);
-    if (!s2) {
-      _client.disconnect();
-      fail("security start failed");
-    }
+    _secStarted = false;
+    _connHandle = BLE.getConnHandle(_target);
     return;
   }
 
   if (_state == Bonding) {
+    if (!_secStarted) {
+      // Give the KeyMod time to send its Slave Security Request first: a
+      // central-initiated LL_ENC_REQ that collides with it leaves the bench
+      // peripheral unresponsive until the 15 s timeout.
+      if (now - _phaseAt < KMD_SEC_DELAY) return;
+      _secStarted = true;
+      BTStatus s2 = _client.secureConnection();
+      Serial.printf("[km] secureConnection -> %d\n", (int)s2);
+      if (!s2) {
+        _client.disconnect();
+        fail("security start failed");
+      }
+      return;
+    }
+    if (!_authDone) {
+      // Bonded reconnect: the controller encrypts the link with the stored
+      // LTK, but NimBLE updates sec_state without raising ENC_CHANGE when no
+      // SM procedure tracks that path (authenticated/bonded stay 0), so treat
+      // an encrypted link as a successful restore.
+      struct ble_gap_conn_desc d = {};
+      if (ble_gap_conn_find(_connHandle, &d) == 0 && d.sec_state.encrypted) {
+        _authOk = true;
+        _authDone = true;
+      }
+    }
     if (_authDone) {
       Serial.printf("[km] bonding done ok=%d\n", _authOk ? 1 : 0);
       if (!_authOk) {
@@ -259,6 +281,7 @@ void KeyModClient::loop() {
       return;
     }
     if (now - _phaseAt > 15000) {
+      Serial.println("[km] security timeout");
       _client.disconnect();
       fail("pairing timeout");
     }

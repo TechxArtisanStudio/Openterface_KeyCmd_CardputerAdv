@@ -195,6 +195,11 @@ class KeyModClient {
   bool _pinAltTried = false;
   uint32_t _retryAt = 0;
   volatile bool _linkDown = false;
+  bool _secStarted = false;
+  uint16_t _connHandle = 0;
+  // KeyMod sends a Slave Security Request ~400 ms after connect; starting security
+  // before that races the peripheral's own request and stalls the link.
+  static constexpr uint32_t KMD_SEC_DELAY = 700;  // ms after connect before initiating security
   uint32_t _lastRssiAt = 0;
 
   // BLE-Eth tunnel
