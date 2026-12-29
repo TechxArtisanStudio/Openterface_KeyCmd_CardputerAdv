@@ -490,6 +490,8 @@ key enter
 
 Agent 输入页有一行 **`Target OS`**（`Auto` / `macOS` / `Windows` / `Linux`，保存在 NVS）：选中它按 `Enter` 循环切换并立即保存。固定为某个系统后，规划器和离线规则都会优先选对应的 `mac-*` / `win-*` / `linux-*` 预设；`Auto` 模式根据任务文字推断（出现 mac/macos、windows、linux/ubuntu 等字样），都没提到时默认按 macOS 处理。例如选 `Auto` 时说 `lock my mac` → `mac-lock`，说 `open terminal on windows` → `win-terminal`，选 `Windows` 后说 `lock the screen` → `win-lock`。
 
+**步骤节奏**：打开应用的步骤（`mac-terminal`、`mac-browser`、`win-terminal`、`win-browser`、`terminal`、`linux-terminal`，或 `cmd+space`、`win+r`、`ctrl+alt+t` 这类 `key` 步骤）执行完后，Agent 会等约 1.8 秒让新窗口弹出并拿到键盘焦点，再执行下一步打字；其余步骤之间间隔 80–250 ms。所以「打开终端 → 输入命令 → 回车」这类计划不会再把命令的前几个字符打到 Spotlight 或上一个窗口里（否则会看到命令缺了开头、回车没反应）。注意 `mac-terminal` 只是激活 Terminal 应用当前最前面的窗口，不会新建窗口。
+
 模型回复出错或连不上时，会退回本地规则规划器（页面标注 `local fallback`），不会卡死；按 `v` 可看具体错误。没配 API Key（本地模拟器）时，演示类任务（锁屏、开终端/浏览器、截图、静音、音量、`key <组合键>`）也会直接映射到对应内置宏或 `key` 步骤，可以先不联网体验。
 
 ### 9.2 手把手发第一个任务

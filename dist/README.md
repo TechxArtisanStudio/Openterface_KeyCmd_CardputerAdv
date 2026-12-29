@@ -23,14 +23,14 @@ frame makes the screen flicker continuously.
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
   (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
-  verified build is 1,941,840 B, sha256
-  `7956cfefd833cdccee94ca548aad8c655f110a442bd3f6bddea8a997e700d3b5`
-  (app `firmware.bin` 1,876,304 B, sha256
-  `14c6d0fbe86547fabf95a90603127a192cf66b27841f37ba0ee7be8b9e510825`,
-  static RAM 96,636 B / 29.5%; flash image 1,834,371 B / 21.9% of 8 MB).
+  verified build is 1,942,064 B, sha256
+  `e18483577efe62d129ccd6d9dfb0755d1cd61a1f26c1284fa3734132565198c1`
+  (app `firmware.bin` 1,876,528 B, sha256
+  `8cce4fefb296bac2ff2e01b1247f7acb602b9c5bd5cc572f10d06074ab99184d`,
+  static RAM 96,636 B / 29.5%; flash image 1,834,599 B / 21.9% of 8 MB).
   For standalone USB flashing only — **do not** feed it to M5Launcher.
-- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,876,304 B, sha256
-  `14c6d0fb…510825`), the file to install into M5Launcher (WUI / SD card /
+- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,876,528 B, sha256
+  `8cce4fef…9184d`), the file to install into M5Launcher (WUI / SD card /
   serial upload; slot address is chosen by the Launcher, `0x170000` under
   official 3.1.0). Not tracked in git.
 - `m5launcher-cardputer-4mb.bin` — optional custom hybrid M5Launcher image
@@ -1242,3 +1242,31 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   `7956cfefd833cdccee94ca548aad8c655f110a442bd3f6bddea8a997e700d3b5`.
   dist binaries refreshed and flashed to `0x170000` (verify_flash digest
   matched; slot headroom 24,240 B).
+- 2026-12-29 (later 5): **Agent step pacing: wait for launcher windows before typing.**
+  Symptom: task `remind me for a task at mac` planned `run mac-terminal` ->
+  `type "osascript -e '...'"` -> `key enter`; the command appeared in Terminal
+  truncated and Enter seemed ignored. Cause: the next step started 15 ms after
+  `mac-terminal` finished, while Spotlight still had focus and Terminal was
+  still activating (~0.5 s); the first ~500 ms of typed characters went to
+  Spotlight, so zsh received a tail with an unterminated quote and Enter only
+  continued the quote (`quote>`).
+  `main.cpp`: `agentStepLaunchesApp()` marks launcher macros (`mac-terminal`,
+  `mac-browser`, `win-terminal`, `win-browser`, `terminal`, `linux-terminal`)
+  and launcher keys (`cmd+space`, `win+r`, `ctrl+alt+t`); `agentTick()` now
+  waits **1800 ms** after such a step (other HID steps 80 ms, network/ssh
+  250 ms, was 15 ms) and logs `[agent] step N done, next in X ms`.
+  `macros.cpp`: serial log `[macro] done <name> atoms=<n>` on macro
+  completion. Verified on device with `~plan open terminal and type echo
+  hello` (LLM planned mac-terminal / type echo hello / key enter) and a
+  local plan `run mac-terminal; type ...; key enter`: logs show
+  `[macro] done mac-terminal atoms=12`, `step 1 done, next in 1800 ms`,
+  step 2 started 1.71 s later, `step 2 done, next in 80 ms`, step 3 started
+  80 ms later (`agent-key atoms=1`), summary 3/3 OK. `tools/keycmd_regress.py`:
+  22 passed / 0 warnings / 0 failed (TLS heap 74,688 → 74,676 → 74,644 B,
+  heartbeat txerr=0, no panic). Build: RAM 96,636 B / 29.5%, Flash
+  1,834,599 B / 21.9%; `firmware.bin` 1,876,528 B sha256
+  `8cce4fefb296bac2ff2e01b1247f7acb602b9c5bd5cc572f10d06074ab99184d`,
+  `firmware.factory.bin` 1,942,064 B sha256
+  `e18483577efe62d129ccd6d9dfb0755d1cd61a1f26c1284fa3734132565198c1`.
+  dist binaries refreshed and flashed to `0x170000` (verify_flash digest
+  matched; slot headroom 24,016 B).

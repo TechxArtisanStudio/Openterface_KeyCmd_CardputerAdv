@@ -622,6 +622,7 @@ void MacroEngine::pump(KeyModClient &km) {
     if (_relPending) return;
     km.sendKeyReport(0, zeros);
     _running = false;
+    Serial.printf("[macro] done %s atoms=%u\n", _runName.c_str(), (unsigned)_atoms.size());
     return;
   }
 

@@ -2165,6 +2165,23 @@ static void agentVoiceTick() {
   if (r == 0) agentStopVoice();  // max duration reached
 }
 
+// Macros / keys that open an application (Spotlight, Windows Run, desktop
+// launcher): the new window needs ~1 s to appear and take keyboard focus, so
+// the next agent step must wait before typing into it -- otherwise the first
+// characters land in Spotlight / the previously focused window (and a typed
+// shell command ends up truncated, e.g. an unterminated quote where Enter
+// looks ignored).
+static bool agentStepLaunchesApp(uint8_t kind, const String &arg) {
+  if (kind == 1) {
+    return arg == "mac-terminal" || arg == "mac-browser" || arg == "win-terminal" ||
+           arg == "win-browser" || arg == "terminal" || arg == "linux-terminal";
+  }
+  if (kind == 4) {
+    return arg == "cmd+space" || arg == "win+r" || arg == "ctrl+alt+t";
+  }
+  return false;
+}
+
 static void agentTick() {
   if (agentPhase == AgentPhase::Recording) {
     agentVoiceTick();
@@ -2186,7 +2203,15 @@ static void agentTick() {
     return;
   }
   if (st.state == 2) {
-    if (agentNextAt == 0) agentNextAt = millis() + (st.kind >= 2 ? 250 : 15);
+    if (agentNextAt == 0) {
+      uint32_t gap = 80;
+      if (st.kind >= 2)
+        gap = 250;
+      else if (agentStepLaunchesApp(st.kind, st.arg))
+        gap = 1800;
+      agentNextAt = millis() + gap;
+      Serial.printf("[agent] step %d done, next in %lu ms\n", agentIdx + 1, (unsigned long)gap);
+    }
     if ((int32_t)(millis() - agentNextAt) >= 0) {
       agentNextAt = 0;
       agentIdx++;

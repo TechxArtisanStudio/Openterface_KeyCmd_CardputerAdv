@@ -35,7 +35,14 @@ UI.
   presets; in Auto mode the OS is inferred from the task and defaults to macOS.
   Without credentials the local mock simulator / rule fallback resolves demo
   tasks such as `lock my mac`, `open terminal on windows`, `mute` or
-  `key ctrl+cmd+q` to a preset macro or `{"action":"key","keys":"…"}` step. When the WiFi station has an IP the request goes
+  `key ctrl+cmd+q` to a preset macro or `{"action":"key","keys":"…"}` step.
+  Steps are paced so typing never races the target UI: after a launcher
+  (`mac-terminal`, `mac-browser`, `win-terminal`, `win-browser`, `terminal`,
+  `linux-terminal`, or a `cmd+space` / `win+r` / `ctrl+alt+t` key step) the
+  agent waits ~1.8 s for the new window to take focus before the next step,
+  other steps are 80–250 ms apart; each macro run also logs
+  `[macro] done <name> atoms=<n>` and each gap
+  `[agent] step N done, next in X ms`. When the WiFi station has an IP the request goes
   directly to the endpoint over HTTP(S); otherwise it falls back to the
   USB-CDC host bridge `cardputer-keymod/tools/llm_bridge.py`; without
   credentials the device runs a local mock simulator.
