@@ -23,14 +23,14 @@ frame makes the screen flicker continuously.
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
   (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
-  verified build is 1,930,192 B, sha256
-  `e7e80b5c0695ccf692599a028d9e88af446f8a3327f083583dad986e4e008db1`
-  (app `firmware.bin` 1,864,656 B, sha256
-  `699406508602efdd72fee61d5f4d6df122c062fd149b86bc8556bcb8aeeed7e8`,
-  static RAM 96,620 B / 29.5%; flash image 1,823,051 B / 21.7% of 8 MB).
+  verified build is 1,930,336 B, sha256
+  `ba5b5a57f81a3898fa5004673c200dee61e6e217e8414c6fa68817e9788224b5`
+  (app `firmware.bin` 1,864,800 B, sha256
+  `f3c100a84732dc36ffff9940ebbeb9510dfbaa6982739cb75f0e125a2ae4355e`,
+  static RAM 96,620 B / 29.5%; flash image 1,823,167 B / 21.7% of 8 MB).
   For standalone USB flashing only — **do not** feed it to M5Launcher.
-- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,864,656 B, sha256
-  `69940650…eed7e8`), the file to install into M5Launcher (WUI / SD card /
+- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,864,800 B, sha256
+  `f3c100a8…4355e`), the file to install into M5Launcher (WUI / SD card /
   serial upload; slot address is chosen by the Launcher, `0x170000` under
   official 3.1.0). Not tracked in git.
 - `m5launcher-cardputer-4mb.bin` — optional custom hybrid M5Launcher image
@@ -1148,4 +1148,23 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   `699406508602efdd72fee61d5f4d6df122c062fd149b86bc8556bcb8aeeed7e8`,
   `firmware.factory.bin` 1,930,192 B sha256
   `e7e80b5c0695ccf692599a028d9e88af446f8a3327f083583dad986e4e008db1`.
+  dist binaries refreshed and flashed to `0x170000`.
+- 2026-12-29 (later): **deterministic boot heap: free BLEScan results cache.**
+  Boot-to-boot heap varied by ~6 kB (`ble-ready` 69,300–75,172 B across 5
+  boots, while `boot-done` was always 81,908 B): `NimBLE`'s `BLEScan` stores
+  every advertiser in `impl.results._devices` while scanning and only clears
+  it on the next `start()` — `_scan.stop()` does not, and the app only uses
+  its own static `_found[]` list. `KeyModClient::stopScan()`, `connectTo()` and
+  the scan-duration expiry in `loop()` now call `_scan.clearResults()` right
+  after `_scan.stop()`. After flashing 6 cold boots: `boot-done` 81,908 B,
+  pairing heartbeat 79,320 B, `ble-ready` 76,784 B (5/6; one boot 74,880 B
+  only because WiFi associated before `ble-ready`, transient +1.6 kB freed by
+  the next tick), `largest` 34,804 B every boot, `got_ip` 76,448–76,488 B
+  (spread 40 B, was 5,872 B). `tools/keycmd_regress.py`: 19 passed / 0 failed
+  (TLS 3 rounds 75,984 → 75,976 → 75,976 B, heartbeat txerr=0, no panic).
+  Build: RAM 96,620 B / 29.5%, Flash 1,823,167 B / 21.7%; `firmware.bin`
+  1,864,800 B sha256
+  `f3c100a84732dc36ffff9940ebbeb9510dfbaa6982739cb75f0e125a2ae4355e`,
+  `firmware.factory.bin` 1,930,336 B sha256
+  `ba5b5a57f81a3898fa5004673c200dee61e6e217e8414c6fa68817e9788224b5`.
   dist binaries refreshed and flashed to `0x170000`.

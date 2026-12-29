@@ -113,6 +113,7 @@ void KeyModClient::startScan(uint32_t durationMs) {
 
 void KeyModClient::stopScan() {
   if (_state == Scanning) _scan.stop();
+  _scan.clearResults();  // BLEScan only clears on next start(); drop cached advertisers now
   _scanning = false;
   if (_state == Scanning) _state = Idle;
 }
@@ -181,6 +182,7 @@ void KeyModClient::connectTo(const BTAddress &addr) {
   if (_state == Ready) disconnect();
   if (_state == Scanning) {
     _scan.stop();
+    _scan.clearResults();  // free scan-result heap (keeps boot heap deterministic)
     _scanning = false;
   }
   _target = addr;
@@ -197,6 +199,7 @@ void KeyModClient::loop() {
   if (_state == Scanning) {
     if (_scanning && now - _scanStart >= _scanDuration) {
       _scan.stop();
+      _scan.clearResults();  // free scan-result heap (keeps boot heap deterministic)
       _scanning = false;
     }
     return;
