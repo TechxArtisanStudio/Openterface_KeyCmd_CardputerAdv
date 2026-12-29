@@ -23,14 +23,14 @@ frame makes the screen flicker continuously.
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
   (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
-  verified build is 1,930,064 B, sha256
-  `a44d372e0c20d3e945ef993a7b5c5e7ecb8529ea10e3dd14423c9094eedb5f77`
-  (app `firmware.bin` 1,864,528 B, sha256
-  `d563c4337780350803ec50d8ff2514d41edfd8849820203ccc75715e63264e86`,
-  static RAM 96,620 B / 29.5%; flash image 1,822,947 B / 21.7% of 8 MB).
+  verified build is 1,930,192 B, sha256
+  `e7e80b5c0695ccf692599a028d9e88af446f8a3327f083583dad986e4e008db1`
+  (app `firmware.bin` 1,864,656 B, sha256
+  `699406508602efdd72fee61d5f4d6df122c062fd149b86bc8556bcb8aeeed7e8`,
+  static RAM 96,620 B / 29.5%; flash image 1,823,051 B / 21.7% of 8 MB).
   For standalone USB flashing only — **do not** feed it to M5Launcher.
-- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,864,528 B, sha256
-  `d563c433…3264e86`), the file to install into M5Launcher (WUI / SD card /
+- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,864,656 B, sha256
+  `69940650…eed7e8`), the file to install into M5Launcher (WUI / SD card /
   serial upload; slot address is chosen by the Launcher, `0x170000` under
   official 3.1.0). Not tracked in git.
 - `m5launcher-cardputer-4mb.bin` — optional custom hybrid M5Launcher image
@@ -1042,11 +1042,11 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   with HTTP 401, refresh the key in `STT Key`. A physical finger test of the
   mic while speaking directly into the Cardputer (instead of playing speech
   through the host speakers) is still worth doing.
-- Partition: 7 MB `factory` layout; final build image 1,864,528 B (sha256
-  `d563c433…3264e86`), 25.4% of the 7,340,032 B `factory` partition for the
+- Partition: 7 MB `factory` layout; final build image 1,864,656 B (sha256
+  `69940650…eed7e8`), 25.4% of the 7,340,032 B `factory` partition for the
   standalone install; with the custom M5Launcher (`../launcher/`) / official
-  M5Launcher 3.1.0 `keycmd` slot (`0x170000`, 1,900,544 B) it uses 1,864,528 B
-  (1.9% free, 36,016 B). The stock 1.25 MB M5Launcher app slot is still too
+  M5Launcher 3.1.0 `keycmd` slot (`0x170000`, 1,900,544 B) it uses 1,864,656 B
+  (1.9% free, 35,888 B). The stock 1.25 MB M5Launcher app slot is still too
   small.
 - Terminal: 16 colours only (256/truecolour approximated), 64-line
   scrollback (`SB_LINES`, cut from 128 to save 5,120 B of BSS for the back
@@ -1129,3 +1129,23 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   checked: `<<STTBEGIN` + `<<STTAUD` x118 + `<<STTCANCEL`. Repeated WiFi STT
   runs all reached HTTP 200; a physical speak-into-mic test is still the one
   remaining manual check.
+- 2026-12-29 (later): **microSD mount retry at boot.** With a card present,
+  the first boot after inserting it failed with `APP_OP_COND failed: 1`
+  (ACMD41 stayed idle past the SD driver's 3 s timeout) while a hot remount
+  (`D` serial command) right afterwards succeeded. `MacroEngine::begin()` /
+  `remount()` now go through `sdMountRetry()`: on failure it calls `SD.end()`,
+  waits 150 ms and retries (2 attempts at boot, so a missing card costs only
+  one extra timeout; 3 attempts for an explicit remount), logging
+  `[macro] sd mount attempt n/m failed` / `[macro] sd mount ok|failed`.
+  Verified with the card inserted: `[macro] sd mount ok`, `[macro] selftest
+  ok (… files=2 sd=1)`, `[boot] heap=81908 sd=1`; SD mounted costs ~3.5–3.7 kB
+  heap (`boot-done` 85,396 → 81,712–81,908 B), `ble-ready` heap 75,844 B max
+  34,804, after WiFi `got_ip` heap 75,336 B max 34,804; `~wifi tls
+  api.siliconflow.cn 443 ok=1 ms=682 heap=33260 max=14324` still works.
+  Card is mounted but has no `/macros` directory yet, so the macro list is
+  still the 2 built-ins. Build: RAM 96,620 B / 29.5%, Flash 1,823,051 B /
+  21.7%, `firmware.bin` 1,864,656 B sha256
+  `699406508602efdd72fee61d5f4d6df122c062fd149b86bc8556bcb8aeeed7e8`,
+  `firmware.factory.bin` 1,930,192 B sha256
+  `e7e80b5c0695ccf692599a028d9e88af446f8a3327f083583dad986e4e008db1`.
+  dist binaries refreshed and flashed to `0x170000`.

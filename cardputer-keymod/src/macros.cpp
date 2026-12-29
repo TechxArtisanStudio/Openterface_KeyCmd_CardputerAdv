@@ -168,16 +168,32 @@ static uint8_t btnMask(const String &name) {
 // store
 // ---------------------------------------------------------------------------
 
+// Mount the microSD card, retrying on failure. A freshly inserted or freshly
+// powered card can answer CMD0/CMD8 yet keep ACMD41 idle past the SD driver's
+// 3 s timeout (observed as "APP_OP_COND failed: 1" on the first boot after
+// inserting a card, while a hot remount right afterwards succeeded). Calling
+// SD.end() drops CS and lets the card see a fresh init sequence.
+static bool sdMountRetry(int attempts) {
+  for (int i = 1; i <= attempts; i++) {
+    SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
+    if (SD.begin(SD_CS, SPI, 4000000, "/sd", 5, false)) return true;
+    Serial.printf("[macro] sd mount attempt %d/%d failed\n", i, attempts);
+    SD.end();
+    delay(150);
+  }
+  return false;
+}
+
 void MacroEngine::begin() {
-  SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  _sdReady = SD.begin(SD_CS, SPI, 4000000, "/sd", 5, false);
+  // 2 attempts at boot: keeps the no-card boot penalty to one extra timeout.
+  _sdReady = sdMountRetry(2);
+  Serial.printf("[macro] sd mount %s\n", _sdReady ? "ok" : "failed");
   refresh();
 }
 
 void MacroEngine::remount() {
   SD.end();
-  SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  _sdReady = SD.begin(SD_CS, SPI, 4000000, "/sd", 5, false);
+  _sdReady = sdMountRetry(3);
   refresh();
   Serial.printf("[macro] sd remount sd=%d files=%u\n", _sdReady ? 1 : 0, (unsigned)_files.size());
   for (size_t i = 0; i < _files.size(); i++)
