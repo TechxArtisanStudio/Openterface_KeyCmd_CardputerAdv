@@ -305,6 +305,40 @@ static bool extractChatContent(const String &resp, String &content, String &err)
 // plan parsing (shared by real and mock replies)
 // ---------------------------------------------------------------------------
 
+// Make LLM-provided text safe to type over HID: one ASCII line, with common
+// typographic punctuation folded to the ASCII character a US layout can emit
+// (the macro engine drops anything it cannot map, which would corrupt shell
+// commands that contain curly quotes or dashes).
+static String sanitizeTypedText(const String &in) {
+  String out;
+  out.reserve(in.length() + 8);
+  for (size_t i = 0; i < in.length(); i++) {
+    unsigned char c = (unsigned char)in[i];
+    if (c == '\r' || c == '\n' || c == '\t') {
+      out += ' ';
+      continue;
+    }
+    if (c < 0x20 || c == 0x7F) continue;
+    if (c < 0x80) {
+      out += (char)c;
+      continue;
+    }
+    if (c == 0xE2 && i + 2 < in.length() && (unsigned char)in[i + 1] == 0x80) {
+      unsigned char c3 = (unsigned char)in[i + 2];
+      if (c3 == 0x98 || c3 == 0x99) { out += '\''; i += 2; continue; }   // U+2018/2019
+      if (c3 == 0x9C || c3 == 0x9D) { out += '"'; i += 2; continue; }    // U+201C/201D
+      if (c3 == 0x93 || c3 == 0x94) { out += '-'; i += 2; continue; }    // U+2013/2014
+      if (c3 == 0xA6) { out += "..."; i += 2; continue; }                // U+2026
+    }
+    if (c == 0xC2 && i + 1 < in.length()) {
+      unsigned char c2 = (unsigned char)in[i + 1];
+      if (c2 == 0xA0) { out += ' '; i += 1; continue; }                  // NBSP
+    }
+    // other non-ASCII bytes are dropped (the HID map is US-ASCII only)
+  }
+  return out;
+}
+
 static bool parsePlanContent(const String &content, std::vector<LlmStep> &steps, String &err, String &titleOut) {
   steps.clear();
   titleOut = "";
@@ -374,13 +408,17 @@ static bool parsePlanContent(const String &content, std::vector<LlmStep> &steps,
     if (action == "type" || action == "hid" || action == "type_text") {
       String text;
       if (!objString(obj, "text", text)) objString(obj, "arg", text);
+      text = sanitizeTypedText(text);
       text.trim();
       if (text.length() == 0) {
         err = "type step missing text";
         steps.clear();
         return false;
       }
-      if (text.length() > 80) text = text.substring(0, 80);
+      // No truncation here: a long command (e.g. an osascript one-liner) is
+      // split into consecutive type steps after parsing, because cutting it
+      // mid-quote leaves the target shell at its continuation prompt where
+      // Enter only adds a newline (looks like Enter was never pressed).
       st.kind = 0;
       st.arg = text;
       st.label = String("HID type: ") + text;
@@ -461,6 +499,40 @@ static bool parsePlanContent(const String &content, std::vector<LlmStep> &steps,
   }
   if (steps.empty()) {
     err = "Empty plan";
+    return false;
+  }
+  // Split long type texts into consecutive HID type steps (~160 keys each,
+  // about 4 s of typing) so no command is ever cut short.
+  const size_t kChunk = 160;
+  std::vector<LlmStep> expanded;
+  expanded.reserve(steps.size() + 2);
+  for (size_t i = 0; i < steps.size(); i++) {
+    const LlmStep &src = steps[i];
+    if (src.kind != 0 || src.arg.length() <= kChunk) {
+      expanded.push_back(src);
+      continue;
+    }
+    for (size_t p = 0; p < src.arg.length();) {
+      size_t rem = src.arg.length() - p;
+      size_t cut = rem <= kChunk ? rem : kChunk;
+      if (p + cut < src.arg.length()) {
+        // The macro compiler trims each type line, so a cut must not sit next
+        // to a space (that space would be dropped and two words would join).
+        size_t q = p + cut;
+        while (q > p + 1 && (src.arg[q - 1] == ' ' || src.arg[q] == ' ')) q--;
+        cut = q - p;
+      }
+      LlmStep part = src;
+      part.arg = src.arg.substring(p, p + cut);
+      part.label = String("HID type: ") + part.arg;
+      expanded.push_back(part);
+      p += cut;
+    }
+  }
+  steps.swap(expanded);
+  if (steps.size() > 16) {
+    err = "Too many steps (max 16)";
+    steps.clear();
     return false;
   }
   return true;
@@ -733,6 +805,8 @@ bool LlmClient::plan(const String &task, String &source, String &err, std::vecto
         "{\"action\":\"ping\"} (NET_PING 192.168.20.2). "
         "Prefer run with the preset macro that matches the target OS (mac-* = macOS, win-* = Windows, linux-* = Linux); "
         "use key for any other shortcut; use type only for literal text; never use destructive shell commands unless asked. "
+        "Keep each type text on one ASCII line with straight quotes and no trailing newline (longer text is split automatically); "
+        "when typing a shell command that should run, add a follow-up {\"action\":\"key\",\"keys\":\"enter\"} step. "
         "Use at most 8 steps. Use plain ASCII English text.");
     String usr = String("Task: ") + task;
     if (!chat(sys, usr, content, err, true)) {

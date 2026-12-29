@@ -1270,3 +1270,28 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   `e18483577efe62d129ccd6d9dfb0755d1cd61a1f26c1284fa3734132565198c1`.
   dist binaries refreshed and flashed to `0x170000` (verify_flash digest
   matched; slot headroom 24,016 B).
+- 2026-12-29 (later 6): **Agent `type` steps no longer truncate at 80 chars.**
+  Symptom: with English input confirmed, the reminder task still typed its
+  command into Terminal but Enter appeared ignored. Root cause:
+  `parsePlanContent()` capped every `type` step at 80 characters, so the
+  LLM's osascript command (168 chars for `remind me for a task at mac`,
+  248 chars for the 5pm variant) was cut mid-quote at char 80; zsh sat at
+  the `quote>` continuation prompt where Enter only adds a newline.
+  `llm.cpp`: dropped the 80-char truncation; added `sanitizeTypedText()`
+  (single ASCII line, folds curly quotes/dashes/NBSP to ASCII, drops other
+  non-ASCII); long texts are split into consecutive `type` steps of 160
+  chars, cut points kept away from spaces because the macro compiler trims
+  each `type` line; prompt now asks for one ASCII line with straight quotes
+  and an explicit `key enter` step after shell commands. Verified on device:
+  `~plan remind me for a task at mac` now lists the full text (no cut);
+  a 200-char `type` planned as 2 steps (160+40, words intact); live E2E
+  `open terminal and type echo keycmd-long-command-ok-one-two-three-four-five-six-seven-eight > /tmp/keycmd_long_ok.txt`
+  (93 chars) ran `mac-terminal` -> `type` (atoms=93) -> `key enter`, 3/3 OK
+  and `/tmp/keycmd_long_ok.txt` contained the full message.
+  `tools/keycmd_regress.py`: 22 passed / 0 warnings / 0 failed. Build: RAM
+  96,636 B / 29.5%, Flash 1,836,187 B / 21.9%; `firmware.bin` 1,878,176 B
+  sha256 `702cd37fd4986f2e5d9633e67909c1e73d0071368d3bcda7b6c253629d6086ad`,
+  `firmware.factory.bin` 1,943,712 B sha256
+  `b943844cad48d03591cf5552973ce53841432b76f07a759a248af5ecb43d377c`.
+  dist binaries refreshed and flashed to `0x170000` (verify_flash digest
+  matched; slot headroom 24,016 B).
