@@ -1439,18 +1439,22 @@ static void presentFrame() {
   const uint8_t *cur = (const uint8_t *)gShotCanvas.getBuffer();
   if (!cur) return;
   const int W = FB_W, H = FB_H, TS = FB_TILE, COLS = FB_COLS, ROWS = FB_ROWS;
-  static uint32_t digest[FB_TILES];
-  static uint8_t dirty[FB_ROWS][FB_COLS];
+  // Tile digests are compared against gTileDigest and updated in place (no
+  // duplicate 2 kB array); dirty flags are a 64-byte bitmap.
+  static uint8_t dirty[(FB_TILES + 7) / 8];
+  memset(dirty, 0, sizeof(dirty));
   int dirtyTiles = 0;
   for (int ty = 0; ty < ROWS; ty++) {
     int y0 = ty * TS, y1 = (y0 + TS < H) ? y0 + TS : H;
     for (int tx = 0; tx < COLS; tx++) {
       int x0 = tx * TS, x1 = (x0 + TS < W) ? x0 + TS : W;
       uint32_t dg = tileDigest(cur + y0 * FB_STRIDE + (x0 >> 1), (x1 - x0) >> 1, y1 - y0);
-      digest[ty * COLS + tx] = dg;
-      bool d = !gDigestValid || dg != gTileDigest[ty * COLS + tx];
-      dirty[ty][tx] = d;
-      dirtyTiles += d;
+      int idx = ty * COLS + tx;
+      if (!gDigestValid || dg != gTileDigest[idx]) {
+        gTileDigest[idx] = dg;
+        dirty[idx >> 3] |= (uint8_t)(1u << (idx & 7));
+        dirtyTiles++;
+      }
     }
   }
   gPushPixels = 0;
@@ -1467,7 +1471,8 @@ static void presentFrame() {
     for (int ty = 0; ty < ROWS; ty++) {
       int runStart = -1;
       for (int tx = 0; tx <= COLS; tx++) {
-        bool d = (tx < COLS) && dirty[ty][tx];
+        int di = ty * COLS + tx;
+        bool d = (tx < COLS) && ((dirty[di >> 3] >> (di & 7)) & 1);
         if (d && runStart < 0) runStart = tx;
         if (!d && runStart >= 0) {
           int rx = runStart * TS;
@@ -1485,7 +1490,6 @@ static void presentFrame() {
     }
   }
   disp.endWrite();
-  memcpy(gTileDigest, digest, sizeof(gTileDigest));
   gDigestValid = true;
   gPushFrames++;
   gPushTotPx += gPushPixels;

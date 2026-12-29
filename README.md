@@ -36,10 +36,11 @@ UI.
   OpenAI-compatible `/audio/transcriptions` endpoint over HTTPS as a multipart
   WAV (fixed `Content-Length`, short clips zero-padded to the 12 s max because
   some gateways reject chunked uploads); without WiFi it streams to the host
-  bridge as `<<STTAUD` blocks. On the current coexistence build the WiFi STT
-  TLS handshake is memory-marginal (free heap ~64 KB while recording with BLE
-  links up) and can fail with `TLS connect failed`; the host bridge path is
-  unaffected. The transcript fills the Agent Task and starts
+  bridge as `<<STTAUD` blocks. On the 4bpp back-buffer build the TLS handshake
+  is completed before the mic is started and the padded body is sent in 4 kB
+  chunks with a 5 s TLS write timeout, so WiFi STT works again with BLE + WiFi
+  up (verified HTTP 200); the host bridge path is unaffected. The transcript
+  fills the Agent Task and starts
   planning. `Enter` stops recording (12 s auto-stop), `Fn+\`` (Esc) cancels;
   in mock mode a local mock transcript is used without any network.
   `Agent -> LLM config` has native **STT URL / STT Model / STT Key** fields

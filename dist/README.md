@@ -23,15 +23,14 @@ frame makes the screen flicker continuously.
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
   (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
-  verified build is 1,925,840 B, sha256
-  `d11d3c42e1eacb70065a468312d3283bf318bfa0a2e6fb4ec0db2674dae22e2f`
-  (app `firmware.bin` 1,860,304 B, sha256
-  `276d0c9e9be092193388243df55dfedd3a1e8cd2f45a1c4d1d971d55ff367148`,
-  static RAM 102,156 B / 31.2%; flash usage of the app slot 1,860,304 B /
-  21.7% of 8 MB). For standalone USB flashing only — **do not** feed it to
-  M5Launcher.
-- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,860,304 B, sha256
-  `276d0c9e…f367148`), the file to install into M5Launcher (WUI / SD card /
+  verified build is 1,930,064 B, sha256
+  `a44d372e0c20d3e945ef993a7b5c5e7ecb8529ea10e3dd14423c9094eedb5f77`
+  (app `firmware.bin` 1,864,528 B, sha256
+  `d563c4337780350803ec50d8ff2514d41edfd8849820203ccc75715e63264e86`,
+  static RAM 96,620 B / 29.5%; flash image 1,822,947 B / 21.7% of 8 MB).
+  For standalone USB flashing only — **do not** feed it to M5Launcher.
+- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,864,528 B, sha256
+  `d563c433…3264e86`), the file to install into M5Launcher (WUI / SD card /
   serial upload; slot address is chosen by the Launcher, `0x170000` under
   official 3.1.0). Not tracked in git.
 - `m5launcher-cardputer-4mb.bin` — optional custom hybrid M5Launcher image
@@ -427,11 +426,13 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   dynamic_tx=8, cache_tx=2, AMPDU/AMSDU/RX-BA off, mgmt_sbuf=6, nvs off, csi
   off), `WIFI_STORAGE_RAM`, `esp_wifi_set_ps(WIFI_PS_NONE)` (no modem sleep so
   small TLS writes do not wait for a beacon). Measured (final 4bpp palette
-  build, 2026-12-29): boot heap 217 KB after M5 init → 126 KB after BLE begin
-  → 83 KB after `esp_wifi_init` → 79.9 KB boot done → 73 KB BLE ready →
-  ~72.6 KB after joining the AP (`max` block ~32.7 KB). TLS handshake
-  (`~wifi tls api.siliconflow.cn 443 ok=1 ms=662 heap=33220 max=14324`)
-  works alongside BLE + WiFi; after `stop()` heap returns to ~72.2 KB.
+  build, 2026-12-29, after the STT heap trim): boot heap 222.9 KB after M5
+  init → 131.5 KB after BLE begin → 89.0 KB after `esp_wifi_init` → 85.4 KB
+  boot done → 78.5 KB BLE ready → ~78.1 KB after joining the AP (`max` block
+  36.8 KB; ~75–76 KB / max 32.7–34.8 KB once menu tabs re-render). TLS
+  handshake (`~wifi tls api.siliconflow.cn 443 ok=1 ms=662 heap=33220
+  max=14324`) works alongside BLE + WiFi; after `stop()` heap returns to
+  ~72.2 KB.
   `~wifi off` returns to ~118 KB heap / 36.8 KB max block.
   NOTE: the first coexistence build used `KEYCMD_NO_BACKBUF=1` (direct draw)
   to save RAM; that was reverted on 2026-12-29 because it made the display
@@ -502,13 +503,16 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
     throughout). During the TLS session `max` drops to ~14–32 KB and min free
     heap to ~3.5 KB; heap-hungry operations started while a TLS session is
     open can fail until it closes.
-  * 2026-12-29 (4bpp palette build): STT *over WiFi* is now memory-marginal:
-    with BLE links connected + the Agent tab open, free heap right before
-    `HttpConn::begin()` is ~64 KB (vs ~73 KB in the idle `~wifi tls` probe),
-    and `mbedtls_ssl_set_hostname` fails with `(-141)` =
-    `PSA_ERROR_INSUFFICIENT_MEMORY` → `[voice] wifi stt begin failed: TLS
-    connect failed`. Voice over the USB bridge (STT host bridge) is unaffected.
-    `~wifi tls` itself still succeeds while idle.
+  * 2026-12-29 (4bpp palette build, after the STT heap trim): STT over WiFi
+    works again alongside BLE + WiFi. The 4bpp back buffer had left the heap
+    ~0.5 kB short of the second 16.4 kB TLS buffer when the mic was opened
+    first; `start()` now completes the TLS handshake + multipart preamble
+    *before* starting the mic (~6.8 kB), and ~5.5 kB of duplicate static
+    buffers were removed. On device: `[http] POST api.siliconflow.cn:443
+    (tls) connect ms=699 heap=34192 max=14324`, `[voice] start … transport=wifi
+    … clen=384360`, `[voice] wifi stt resp ok=1 status=200 body=68` (silent
+    room → `text:""` → "Empty transcript", expected); USB bridge path still
+    emits `<<STTBEGIN` + `<<STTAUD` x118 + `<<STTCANCEL`.
 - Bench serial helpers: `~wifi` / `~wifi stat` (state + config), `~wifi off`,
   `~wifi join`, `~wifi clear`, `~wifi save <ssid> <pass>` (NVS + connect),
   `~wifi <ssid> <pass>` (RAM only), `~wifi tcp <ip> <port>`,
@@ -1027,21 +1031,22 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   `stt_live`); STT URL / model / key are configured on the Cardputer
   (`Agent -> LLM config`). Since 2026-12-28 voice can also stream directly over
   WiFi HTTPS (fixed-length multipart WAV, zero-padded to 12 s), verified
-  end-to-end on the direct-draw coexistence build. **Caveat (2026-12-29, 4bpp
-  palette build):** with BLE links connected the remaining heap is no longer
-  enough for a second TLS session during recording (`mbedtls_ssl_set_hostname`
-  fails with `PSA_ERROR_INSUFFICIENT_MEMORY`, `[voice] wifi stt begin failed:
-  TLS connect failed`); use the USB bridge for STT on this build. One
+  end-to-end on the direct-draw coexistence build. **4bpp build fix
+  (2026-12-29):** the back buffer briefly made this fail with `TLS connect
+  failed` (`mbedtls_ssl_setup` ALLOC_FAILED); now the TLS handshake runs
+  before the mic is powered up and ~5.5 kB of static scratch was removed, so
+  WiFi STT requests complete again with HTTP 200 (padded body is sent in 4 kB
+  chunks with a 5 s TLS write timeout to ride out BLE+WiFi radio stalls). One
   SiliconFlow key was
   invalidated by the provider mid-test (`Token is invalid`) — if STT fails
   with HTTP 401, refresh the key in `STT Key`. A physical finger test of the
   mic while speaking directly into the Cardputer (instead of playing speech
   through the host speakers) is still worth doing.
-- Partition: 7 MB `factory` layout; final build image 1,860,304 B (sha256
-  `276d0c9e…f367148`), 25.3% of the 7,340,032 B `factory` partition for the
+- Partition: 7 MB `factory` layout; final build image 1,864,528 B (sha256
+  `d563c433…3264e86`), 25.4% of the 7,340,032 B `factory` partition for the
   standalone install; with the custom M5Launcher (`../launcher/`) / official
-  M5Launcher 3.1.0 `keycmd` slot (`0x170000`, 1,900,544 B) it uses 1,860,304 B
-  (2.1% free, 40,240 B). The stock 1.25 MB M5Launcher app slot is still too
+  M5Launcher 3.1.0 `keycmd` slot (`0x170000`, 1,900,544 B) it uses 1,864,528 B
+  (1.9% free, 36,016 B). The stock 1.25 MB M5Launcher app slot is still too
   small.
 - Terminal: 16 colours only (256/truecolour approximated), 64-line
   scrollback (`SB_LINES`, cut from 128 to save 5,120 B of BSS for the back
@@ -1075,13 +1080,52 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   when idle; the recording fast path keeps its partial redraw). Palette→RGB565
   push conversion was verified on device by pushing the canvas into a 16-bit
   sprite and comparing `readPixelValue` against `kFbPalette` (`bad=0`).
-  Build: RAM 102,156 B / 31.2%, Flash 1,818,731 B / 21.7%, `firmware.bin`
-  1,860,304 B sha256 `276d0c9e9be092193388243df55dfedd3a1e8cd2f45a1c4d1d971d55ff367148`,
-  `firmware.factory.bin` 1,925,840 B sha256 `d11d3c42…ae22e2f`. Boot log:
+  Build (superseded by the STT heap-trim entry below): RAM 102,156 B / 31.2%,
+  `firmware.bin` 1,860,304 B sha256
+  `276d0c9e9be092193388243df55dfedd3a1e8cd2f45a1c4d1d971d55ff367148`. Boot log:
   `[fb] back buffer 4bit 16200 bytes static, palette ok=1, tile digests 2040 bytes`.
   Verified on device: idle `push=0/0`, tab switch `push=32400/1`, BLE
   `[km] ready`, WiFi `got_ip <bench-ip>`, `~wifi tls api.siliconflow.cn
   443 ok=1 ms=662 heap=33220 max=14324` with HTTP response read, all five tabs
   screenshotted and visually correct (palette colours, selection bar, active
-  tab, terminal text). Known limitation: WiFi STT voice is memory-marginal on
-  this build (see P2 note above); USB bridge STT is unaffected.
+  tab, terminal text). This build still had WiFi STT failing at TLS setup
+  (fixed in the next entry).
+- 2026-12-29 (later): **WiFi STT works again — static heap trim + handshake
+  before mic.** The 4bpp build failed `[voice] wifi stt begin failed: TLS
+  connect failed` because `mbedtls_ssl_setup` needs two contiguous 16,384 B
+  buffers and, after `Speaker.end()+Mic.begin()` (~6.8 kB), the second-largest
+  free block was 15,876 B — ~0.5 kB short. Changes:
+  1. `presentFrame()` compares tile digests against `gTileDigest` in place and
+     uses a 64-byte dirty bitmap instead of duplicate `digest[510]` +
+     `dirty[17][30]` (saves 2,486 B BSS; refresh behaviour unchanged).
+  2. `VoiceClient::start()` (WiFi path) does the TLS handshake and sends the
+     multipart preamble *before* `begin()` powers up the mic, so the handshake
+     sees the extra ~6.8 kB.
+  3. `finish()` padding zeros are `static const zeros[4096]` in flash (1,024 B
+     BSS saved) and sent in 4 kB chunks (one TLS record per write) instead of
+     1 kB; the mic is stopped at the start of `finish()` to free its heap/CPU
+     during upload.
+  4. Bridge upload scratch `captureBlock::pcm` + `b64` now share a union with
+     the WiFi staging buffer (`VoiceClient::_tx`) — saves 1,501 B BSS;
+     `b64EncodeStr`'s 512 B buffer moved to the stack (512 B BSS). WiFi
+     `captureBlock()` copies the block directly into the free staging slot.
+  5. `HttpConn::begin()` TLS write timeout 1 s → 5 s: a single >1 s send stall
+     under BLE+WiFi coexistence aborted a 350 kB voice upload (`NetworkClient-
+     Secure.cpp write(): Closing connection on failed write`).
+  Static RAM 102,156 B / 31.2% → **96,620 B / 29.5%**; Flash 1,822,947 B /
+  21.7%; `firmware.bin` 1,864,528 B sha256
+  `d563c4337780350803ec50d8ff2514d41edfd8849820203ccc75715e63264e86`,
+  `firmware.factory.bin` 1,930,064 B sha256
+  `a44d372e0c20d3e945ef993a7b5c5e7ecb8529ea10e3dd14423c9094eedb5f77`. dist
+  binaries refreshed and flashed to `0x170000`.
+  Verified on device (2 BLE devices + WiFi <bench-ip>): boot log unchanged,
+  idle `push=0/0`, tab switch full `push=32400/1`, recording partial pushes
+  (`push=360/2`), all tabs screenshotted; WiFi STT: `[http] POST
+  api.siliconflow.cn:443 (tls) connect ms=699 heap=34192 max=14324`, mic ready,
+  `[voice] start … transport=wifi … clen=384360`, `[voice] stop samples=19520
+  …`, `[voice] wifi stt resp ok=1 status=200 body=68 pad=344960` (room
+  silent — host audio goes to headphones, device mic level 0 — so
+  `text:""` → "Empty transcript", as expected for silence). USB bridge path
+  checked: `<<STTBEGIN` + `<<STTAUD` x118 + `<<STTCANCEL`. Repeated WiFi STT
+  runs all reached HTTP 200; a physical speak-into-mic test is still the one
+  remaining manual check.

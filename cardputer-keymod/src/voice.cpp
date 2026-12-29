@@ -32,7 +32,7 @@ static void b64EncodeTo(const uint8_t *data, size_t n, char *out) {
 }
 
 static String b64EncodeStr(const String &s) {
-  static char buf[512];
+  char buf[512];  // stack, not BSS: only used while building an STT request
   size_t n = s.length();
   if (n > 360) n = 360;
   b64EncodeTo((const uint8_t *)s.c_str(), n, buf);
@@ -111,7 +111,7 @@ bool VoiceClient::_queueBuf(int i) {
 
 bool VoiceClient::_stageFlush() {
   if (!_stageLen) return true;
-  bool ok = _http && _http->writeChunk(_stage, _stageLen);
+  bool ok = _http && _http->writeChunk(_tx.stage, _stageLen);
   _stageLen = 0;
   return ok;
 }
@@ -178,7 +178,6 @@ void VoiceClient::_closeHttp() {
 }
 
 bool VoiceClient::start(const String &url, const String &key, const String &model, bool mock) {
-  if (!begin()) return false;
   if (_http) _closeHttp();
   _active = true;
   _mock = mock;
@@ -192,6 +191,10 @@ bool VoiceClient::start(const String &url, const String &key, const String &mode
   lastError = "";
   _stageLen = 0;
   if (mock) {
+    if (!begin()) {
+      _active = false;
+      return false;
+    }
     if (!_armAndWarm()) {
       lastError = "mic queue failed";
       Serial.println("[voice] mic queue failed");
@@ -227,18 +230,21 @@ bool VoiceClient::start(const String &url, const String &key, const String &mode
     HttpConn *c = new HttpConn();
     if (!c) {
       lastError = "http alloc failed";
-      voiceStopMic(_micReady);
       _active = false;
       return false;
     }
     String err;
     // Fixed Content-Length (no chunked encoding): gateways reject chunked
     // multipart uploads. Audio is zero-padded to MAX_MS in finish().
+    // TLS handshake + multipart preamble BEFORE powering up the microphone:
+    // Speaker.end() + Mic.begin() and its capture task cost ~6.8 kB of heap.
+    // At this point the heap must still hold two contiguous ~16.4 kB blocks
+    // for mbedTLS; starting the mic first made mbedtls_ssl_setup fail with
+    // MBEDTLS_ERR_SSL_ALLOC_FAILED ("TLS connect failed").
     if (!c->begin("POST", sttUrl, headers, contentLength, false, err, 15000)) {
       lastError = err.length() ? err : String("wifi connect failed");
       Serial.printf("[voice] wifi stt begin failed: %s\n", lastError.c_str());
       delete c;
-      voiceStopMic(_micReady);
       _active = false;
       return false;
     }
@@ -247,7 +253,13 @@ bool VoiceClient::start(const String &url, const String &key, const String &mode
       Serial.println("[voice] wifi stt preamble failed");
       c->close();
       delete c;
-      voiceStopMic(_micReady);
+      _active = false;
+      return false;
+    }
+    if (!begin()) {
+      lastError = "mic init failed";
+      c->close();
+      delete c;
       _active = false;
       return false;
     }
@@ -266,6 +278,10 @@ bool VoiceClient::start(const String &url, const String &key, const String &mode
                   (unsigned long)_id, (unsigned long)RATE, (unsigned long)MAX_MS, sttUrl.c_str(), model.c_str(),
                   (unsigned)key.length(), contentLength);
     return true;
+  }
+  if (!begin()) {
+    _active = false;
+    return false;
   }
   String bUrl = b64EncodeStr(url);
   String bKey = b64EncodeStr(key);
@@ -304,8 +320,17 @@ int VoiceClient::captureBlock() {
   }
   // Copy the completed block out and re-arm the buffer immediately, so the
   // capture task always has two requests queued while we process/upload.
-  static int16_t pcm[BLOCK];
-  memcpy(pcm, _pcm[idx], sizeof(pcm));
+  // WiFi: the copy goes straight into the station's free staging slot (always
+  //   room: _stageLen is a flush-aligned multiple below sizeof(stage)).
+  // Bridge/mock: into _tx.bridge.pcm.
+  int16_t *pcm;
+  if (_viaWifi) {
+    pcm = (int16_t *)(_tx.stage + _stageLen);
+    _stageLen += BLOCK * 2;
+  } else {
+    pcm = _tx.bridge.pcm;
+  }
+  memcpy(pcm, _pcm[idx], BLOCK * 2);
   _bufReady[idx] = false;
   _bufQueued[idx] = false;
   uint32_t tQ = millis();
@@ -332,11 +357,7 @@ int VoiceClient::captureBlock() {
     if (_viaWifi) {
       uint32_t tHttp = millis();
       bool wrote = _http != nullptr;
-      if (wrote) {
-        memcpy(_stage + _stageLen, pcm, BLOCK * 2);
-        _stageLen += BLOCK * 2;
-        if (_stageLen >= sizeof(_stage)) wrote = _stageFlush();
-      }
+      if (wrote && _stageLen >= sizeof(_tx.stage)) wrote = _stageFlush();
       _httpMs += millis() - tHttp;
       if (!wrote) {
         lastError = "stt upload failed";
@@ -345,9 +366,8 @@ int VoiceClient::captureBlock() {
         return -1;
       }
     } else {
-      static char b64[BLOCK * 2 * 4 / 3 + 8];
-      b64EncodeTo((const uint8_t *)pcm, BLOCK * 2, b64);
-      Serial.printf("<<STTAUD %lu %s\n", (unsigned long)_id, b64);
+      b64EncodeTo((const uint8_t *)pcm, BLOCK * 2, _tx.bridge.b64);
+      Serial.printf("<<STTAUD %lu %s\n", (unsigned long)_id, _tx.bridge.b64);
     }
   }
   return (_samples >= MAX_SAMPLES) ? 0 : 1;
@@ -368,6 +388,10 @@ bool VoiceClient::finish(String &text, String &err) {
                   (unsigned long)_bytes, text.c_str());
     return true;
   }
+  // Audio capture is finished: stop the mic now so the capture task and its
+  // I2S DMA buffers (~6.8 kB heap) are free while the padded body is uploaded
+  // over TLS (and so nothing competes with the WiFi/BLE coexistence scheduler).
+  voiceStopMic(_micReady);
   if (_viaWifi || _http) {
     Serial.printf("[voice] stop samples=%lu bytes=%lu dur=%lums transport=wifi blocks=%lu micMs=%lu httpMs=%lu\n",
                   (unsigned long)_samples, (unsigned long)_bytes, (unsigned long)durMs(), (unsigned long)_blocks,
@@ -377,7 +401,7 @@ bool VoiceClient::finish(String &text, String &err) {
       // Zero-pad the shortfall so the body matches the Content-Length sent
       // at request start (trailing silence is harmless for transcription).
       uint32_t padBytes = (_samples < MAX_SAMPLES) ? (MAX_SAMPLES - _samples) * 2 : 0;
-      static uint8_t zeros[1024];
+      static const uint8_t zeros[4096] = {};  // .rodata (flash), not BSS
       bool up = _stageFlush();
       uint32_t left = padBytes;
       while (up && left > 0) {

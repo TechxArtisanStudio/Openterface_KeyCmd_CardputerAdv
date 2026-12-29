@@ -136,7 +136,10 @@ bool HttpConn::begin(const String &method, const String &url, const String &head
     }
     c->setInsecure();
     c->setHandshakeTimeout(connectTimeoutMs / 1000);
-    c->setTimeout(1000);
+    // 1 s was too tight for bulk TLS writes while BLE + WiFi share the radio:
+    // a single >1 s send stall aborted a 350 kB voice upload (STT upload
+    // failed). 5 s still bounds dead sockets well inside the read deadline.
+    c->setTimeout(5000);
     c->setNoDelay(true);
     int r = c->connect(host.c_str(), port);
     if (!r) {

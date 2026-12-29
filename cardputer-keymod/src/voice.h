@@ -78,9 +78,20 @@ class VoiceClient {
   int16_t _pcm[2][BLOCK] = {};
   volatile bool _bufReady[2] = {false, false};
   volatile bool _bufQueued[2] = {false, false};
-  // WiFi upload staging: coalesce 4 x 20 ms blocks into one 2.5 kB TLS write.
+  // Upload scratch shared by the two transports (a session is always either
+  // WiFi or bridge, never both):
+  //   WiFi:   stage  - coalesce 4 x 20 ms blocks into one 2.5 kB TLS write
+  //   bridge: bridge.pcm / bridge.b64 - private copy of the completed block
+  //           and its base64 text for the <<STTAUD line
   static constexpr uint16_t STAGE_BLOCKS = 4;
-  uint8_t _stage[STAGE_BLOCKS * BLOCK * 2] = {};
+  union TxScratch {
+    uint8_t stage[STAGE_BLOCKS * BLOCK * 2];
+    struct {
+      int16_t pcm[BLOCK];
+      char b64[BLOCK * 2 * 4 / 3 + 8];
+    } bridge;
+  };
+  TxScratch _tx = {};
   uint16_t _stageLen = 0;
 };
 
