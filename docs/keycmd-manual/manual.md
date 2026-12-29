@@ -63,7 +63,7 @@
 
 ### 2.0 先选路线：带 M5Launcher 还是独立运行
 
-![两条安装路线对比](/media/2026/12/keycmd-manual-04-install-choose.webp)
+![两条安装路线对比](/media/2026/12/keycmd-manual-04-install-choose-official.webp)
 
 *图 2-1：两条安装路线。想保留 M5Launcher 菜单、和其他 Cardputer App 共存，选方式 A（官方 M5Launcher 3.1.0）；只跑 KeyCmd、图省事，选方式 B。*
 
@@ -76,7 +76,7 @@
 | 升级方式 | 重新上电后 `lc_upload.py --mode overwrite`（同一个槽原位替换） | 重新把合并镜像烧到 `0x0` |
 | 占用空间 | Launcher 1.31 MB + KeyCmd 槽 1.86 MB（对齐后 1.9 MB），剩余约 4.75 MB | 独占 7 MB `factory` 分区 |
 
-![两种分区布局对比](/media/2026/12/keycmd-manual-08-partitions.webp)
+![两种分区布局对比](/media/2026/12/keycmd-manual-08-partitions-official.webp)
 
 *图 2-2：两种布局的闪存在 8 MB 内怎么分。两种布局的 `nvs` 都在 `0x9000`（20 KB），所以切换/升级只要不擦 NVS，WiFi、API Key、SSH 账号和配对信息都保留。*
 
@@ -122,7 +122,7 @@ PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5st
 
 ### 2.2 方式 A：官方 M5Launcher 3.1.0（手把手 5 步）
 
-![方式 A 安装步骤](/media/2026/12/keycmd-manual-06-install-steps-A.webp)
+![方式 A 安装步骤](/media/2026/12/keycmd-manual-06-install-steps-A-official.webp)
 
 *图 2-4：方式 A 全流程（官方 M5Launcher 3.1.0）。前 5 步完成安装，第 6 步是以后升级用的命令。*
 
@@ -219,7 +219,7 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 
 ### 2.4 安装成功的标志：终端输出对照
 
-![安装成功的终端输出](/media/2026/12/keycmd-manual-10-terminal-verify.webp)
+![安装成功的终端输出](/media/2026/12/keycmd-manual-10-terminal-verify-official.webp)
 
 *图 2-7：安装与验证输出示例（实机输出节选，耗时因机器而异）。上半部分 `lc_cmd.py "partitions"` 需要在 Launcher 启动画面或菜单时执行；下半部分是 `lc_upload.py` 的典型输出（官方 3.1.0 实测约 1 分钟）。*
 
@@ -545,7 +545,7 @@ python3 cardputer-keymod/tools/llm_bridge.py --port /dev/cu.usbmodem21101
 
 ## 10. 固件升级与恢复
 
-![固件升级与恢复](/media/2026/12/keycmd-manual-20-upgrade.webp)
+![固件升级与恢复](/media/2026/12/keycmd-manual-20-upgrade-official.webp)
 
 *图 10-1：两种安装方式各自的升级步骤与注意事项。*
 
