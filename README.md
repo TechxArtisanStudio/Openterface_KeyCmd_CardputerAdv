@@ -12,13 +12,16 @@ UI.
   over BLE; `G0` side button toggles a latched mouse layer (gyro tilt moves the
   pointer, `Ctrl`/`Opt` = left/right click, `z/x/c` + `w/s` fallback),
   double-click `G0` sends an absolute-mouse centre report.
-- **Macro engine** — 17 built-in demo macros (`hello`, `terminal`, `mute`,
-  `volup`, `voldown`, `mac-lock` / `mac-terminal` / `mac-browser` / `mac-shot`,
-  `win-lock` / `win-terminal` / `win-browser` / `win-shot` / `win-files`,
-  `linux-lock` / `linux-terminal` / `linux-shot`) that only lock, open, grab a
-  screenshot or adjust volume — plus `/macros/*.txt` from microSD (listed
-  together with the built-ins; an SD file with the same name overrides the
-  built-in).
+- **Macro engine** — 18 built-in demo macros (`hello`, `terminal`, `mute`,
+  `volup`, `voldown`, `mac-en` / `mac-lock` / `mac-terminal` / `mac-browser` /
+  `mac-shot`, `win-lock` / `win-terminal` / `win-browser` / `win-shot` /
+  `win-files`, `linux-lock` / `linux-terminal` / `linux-shot`) that only lock,
+  open, grab a screenshot or adjust volume — plus `/macros/*.txt` from microSD
+  (listed together with the built-ins; an SD file with the same name overrides
+  the built-in). Typed launchers (`mac-terminal`, `mac-browser`, `win-terminal`,
+  `win-browser`) need an English input source on the target: with a Chinese
+  IME active the typed letters are composed and Enter only commits a candidate
+  (`mac-en` toggles the macOS input source).
 - **Info tab** — link/RSSI/USB/battery/firmware, bond count, ECM IP/link.
 - **SSH terminal** — libssh2 1.11.1 on mbedTLS over the KeyMod BLE-Eth tunnel
   (password auth, VT100/ANSI terminal, 64-line scrollback, Opt scroll/remote

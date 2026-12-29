@@ -272,24 +272,33 @@ def main():
         # ---- built-in demo macros: compile-only check (no HID traffic) ----
         out = "\n".join(sess.cmd("~macro check\r", "[cmd] ~ ready=1", timeout=2.5))
         m = rx_any(out, r"\[macro\] check (ok|FAIL) builtins=(\d+) bad=(\d+) atoms=(\d+)")
-        if m and m.group(1) == "ok" and int(m.group(2)) >= 17 and m.group(3) == "0":
+        if m and m.group(1) == "ok" and int(m.group(2)) >= 18 and m.group(3) == "0":
             rep.add("PASS", "demo macros", f"{m.group(2)} built-ins compile cleanly ({m.group(4)} atoms)")
         else:
             rep.add("FAIL", "demo macros", "built-in compile check failed (see log)")
 
         names = set(re.findall(r"\[macro\]\s+(?:builtin|SD)\s+(\S+)", sd_out))
-        if names and {"mac-lock", "win-lock", "linux-lock", "mute"} <= names:
+        if names and {"mac-en", "mac-lock", "win-lock", "linux-lock", "mute"} <= names:
             rep.add("PASS", "macro catalog", "mac/win/linux presets + media keys listed")
         else:
             rep.add("WARN", "macro catalog", f"expected presets missing (got {len(names)} macros)")
 
         # ---- Agent offline planner: plan-only checks, never approved ----
+        # These expectations assume Target OS = auto (task text names the OS).
+        # If the device is pinned to a fixed OS, switch to auto for the check
+        # and restore the user's setting afterwards.
+        out = "\n".join(sess.cmd("~targetos\r", "[cmd] ~ ready=1"))
+        tgt = grab(out, r"\[llm\] targetos=(\w+)")
+        tgt_saved = tgt and tgt != "auto"
+        if tgt_saved:
+            sess.cmd("~targetos auto\r", "[cmd] ~ ready=1")
         plan_cases = [
             ("lock my mac", "Macro: mac-lock"),
             ("open terminal on windows", "Macro: win-terminal"),
             ("take a screenshot on linux", "Macro: linux-shot"),
             ("mute", "Macro: mute"),
             ("key ctrl+cmd+q", "HID key: ctrl+cmd+q"),
+            ("run mac-en", "Macro: mac-en"),
         ]
         bad_cases = []
         for task, want in plan_cases:
@@ -297,8 +306,11 @@ def main():
             got = grab(out, r"\[plan\]\s+1 kind=\d+\s+(.*)")
             if got != want:
                 bad_cases.append(f"{task!r} -> {got!r} (want {want!r})")
+        if tgt_saved:
+            sess.cmd(f"~targetos {tgt}\r", "[cmd] ~ ready=1")
         if not bad_cases:
-            rep.add("PASS", "agent plan (local)", f"{len(plan_cases)} demo tasks resolved to preset/key steps")
+            extra = f" (target OS restored to {tgt})" if tgt_saved else ""
+            rep.add("PASS", "agent plan (local)", f"{len(plan_cases)} demo tasks resolved to preset/key steps{extra}")
         else:
             rep.add("FAIL", "agent plan (local)", "; ".join(bad_cases))
 

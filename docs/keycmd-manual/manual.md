@@ -352,17 +352,18 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 **手把手运行一次内置宏**：
 
 1. 按 `Fn+Tab` 进菜单，再按 `2` 切到 `MACRO` 页。
-2. 用 `w`/`s` 移动选中项（内置 17 个演示宏，见下表）。
+2. 用 `w`/`s` 移动选中项（内置 18 个演示宏，见下表）。
 3. 按 `Enter` 运行，屏幕显示进度条逐步执行。
 4. 想中止按 `x`；按 `l` 重新加载脚本；按 `t` 运行自检。
 
-**内置 17 个演示宏**（都只做锁屏、打开应用、截图、调音量这类安全操作，不会删除或关闭任何东西）：
+**内置 18 个演示宏**（都只做锁屏、打开应用、截图、调音量这类安全操作，不会删除或关闭任何东西）：
 
 | 平台 | 宏名 | 作用 |
 | --- | --- | --- |
 | 通用 | `hello` | 打字 `Hello from KeyCmd!` 并回车 |
 | 通用 | `terminal` | 打开 Linux 桌面终端并执行 `uname -a` |
 | 通用 | `mute` / `volup` / `voldown` | 静音 / 音量加 / 音量减 |
+| macOS | `mac-en` | 切换输入源（Ctrl+Space），打字类宏前用 |
 | macOS | `mac-lock` | 锁屏（Ctrl+Cmd+Q） |
 | macOS | `mac-terminal` | 用 Spotlight 打开 Terminal |
 | macOS | `mac-browser` | 用 Spotlight 打开 Safari |
@@ -375,6 +376,8 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 | Linux | `linux-lock` | 锁屏（Super+L） |
 | Linux | `linux-terminal` | 打开终端（Ctrl+Alt+T） |
 | Linux | `linux-shot` | 截图（PrtSc） |
+
+> **输入法提示**：打字类宏（`mac-terminal`、`mac-browser`、`win-terminal`、`win-browser`）需要在目标机处于**英文输入源**时运行。中文输入法开着时，`type` 发出的字母会被输入法当成拼音组字，后面的 `key enter` 只是确认候选词，应用不会启动。macOS 可先运行 `mac-en`（发送 `Ctrl+Space` 切换上一个输入源）或手动切到 ABC/英文输入法；Windows 切到英文键盘即可。纯组合键宏（锁屏、截图、媒体键）不受输入法影响。
 
 **用自己的脚本**：把 FAT32 格式的 microSD 卡插入 Cardputer，在卡上建 `/macros/` 目录，把脚本存成 `*.txt`（例如 `/macros/hello.txt`），按 `l` 重新加载后就会出现在列表里。SD 里的宏和内置宏会**一起列出**（SD 优先）；同名宏（如 `/macros/mac-lock.txt`）会覆盖内置宏，显示名去掉 `.txt` 后缀。
 
@@ -483,6 +486,8 @@ key enter
 | `key` | 按一个快捷键组合，如 `ctrl+cmd+q`、`win+l`、`alt+tab` |
 | `ssh` | 在已连接的 SSH shell 里执行命令（未连接会报错跳过） |
 | `ping` | 网络探测 |
+
+> **输入法提示**：`type` / `key` 步骤发送的是 HID 键码，目标机开着中文输入法时 `type` 的字母会被输入法截获（例如在 Spotlight 里输入 `Terminal` 后回车只是选词，不会打开应用）。锁屏、截图、`key` 组合键不受影响；需要打字启动应用时请先切到英文输入源，或改用已连接的 `ssh` 步骤执行 `open -a Terminal`。
 
 Agent 输入页有一行 **`Target OS`**（`Auto` / `macOS` / `Windows` / `Linux`，保存在 NVS）：选中它按 `Enter` 循环切换并立即保存。固定为某个系统后，规划器和离线规则都会优先选对应的 `mac-*` / `win-*` / `linux-*` 预设；`Auto` 模式根据任务文字推断（出现 mac/macos、windows、linux/ubuntu 等字样），都没提到时默认按 macOS 处理。例如选 `Auto` 时说 `lock my mac` → `mac-lock`，说 `open terminal on windows` → `win-terminal`，选 `Windows` 后说 `lock the screen` → `win-lock`。
 
