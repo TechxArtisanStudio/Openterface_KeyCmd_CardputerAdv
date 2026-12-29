@@ -37,8 +37,6 @@ static const BuiltinMacro BUILTIN[] = {
     {"volup", "volume up (all OS)", "media volup\n"},
     {"voldown", "volume down (all OS)", "media voldown\n"},
     // macOS
-    {"mac-en", "switch macOS input source (Ctrl+Space) before typed launchers",
-     "key ctrl+space\n"},
     {"mac-lock", "lock the screen on macOS (Ctrl+Cmd+Q)", "key ctrl+cmd+q\n"},
     {"mac-terminal", "open Terminal on macOS via Spotlight (needs English input source)",
      "key cmd+space\ndelay 800\ntype Terminal\ndelay 300\nkey enter\n"},

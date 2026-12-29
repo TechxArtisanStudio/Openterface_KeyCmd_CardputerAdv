@@ -352,18 +352,17 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 **手把手运行一次内置宏**：
 
 1. 按 `Fn+Tab` 进菜单，再按 `2` 切到 `MACRO` 页。
-2. 用 `w`/`s` 移动选中项（内置 18 个演示宏，见下表）。
+2. 用 `w`/`s` 移动选中项（内置 17 个演示宏，见下表）。
 3. 按 `Enter` 运行，屏幕显示进度条逐步执行。
 4. 想中止按 `x`；按 `l` 重新加载脚本；按 `t` 运行自检。
 
-**内置 18 个演示宏**（都只做锁屏、打开应用、截图、调音量这类安全操作，不会删除或关闭任何东西）：
+**内置 17 个演示宏**（都只做锁屏、打开应用、截图、调音量这类安全操作，不会删除或关闭任何东西）：
 
 | 平台 | 宏名 | 作用 |
 | --- | --- | --- |
 | 通用 | `hello` | 打字 `Hello from KeyCmd!` 并回车 |
 | 通用 | `terminal` | 打开 Linux 桌面终端并执行 `uname -a` |
 | 通用 | `mute` / `volup` / `voldown` | 静音 / 音量加 / 音量减 |
-| macOS | `mac-en` | 切换输入源（Ctrl+Space），打字类宏前用 |
 | macOS | `mac-lock` | 锁屏（Ctrl+Cmd+Q） |
 | macOS | `mac-terminal` | 用 Spotlight 打开 Terminal |
 | macOS | `mac-browser` | 用 Spotlight 打开 Safari |
@@ -377,7 +376,7 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 | Linux | `linux-terminal` | 打开终端（Ctrl+Alt+T） |
 | Linux | `linux-shot` | 截图（PrtSc） |
 
-> **输入法提示**：打字类宏（`mac-terminal`、`mac-browser`、`win-terminal`、`win-browser`）需要在目标机处于**英文输入源**时运行。中文输入法开着时，`type` 发出的字母会被输入法当成拼音组字，后面的 `key enter` 只是确认候选词，应用不会启动。macOS 可先运行 `mac-en`（发送 `Ctrl+Space` 切换上一个输入源）或手动切到 ABC/英文输入法；Windows 切到英文键盘即可。纯组合键宏（锁屏、截图、媒体键）不受输入法影响。
+> **输入法提示**：打字类宏（`mac-terminal`、`mac-browser`、`win-terminal`、`win-browser`）需要在目标机处于**英文输入源**时运行（一般默认就是英文，保持不变即可）。中文输入法开着时，`type` 发出的字母会被输入法当成拼音组字，后面的 `key enter` 只是确认候选词，应用不会启动。遇到这种情况请先在目标机上手动切到 ABC/英文输入法（Windows 切到英文键盘）再重试；固件只发送按键码，不提供切换输入法的宏，以免把原本英文的输入源切走。纯组合键宏（锁屏、截图、媒体键）不受输入法影响。
 
 **用自己的脚本**：把 FAT32 格式的 microSD 卡插入 Cardputer，在卡上建 `/macros/` 目录，把脚本存成 `*.txt`（例如 `/macros/hello.txt`），按 `l` 重新加载后就会出现在列表里。SD 里的宏和内置宏会**一起列出**（SD 优先）；同名宏（如 `/macros/mac-lock.txt`）会覆盖内置宏，显示名去掉 `.txt` 后缀。
 

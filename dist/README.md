@@ -23,14 +23,14 @@ frame makes the screen flicker continuously.
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
   (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
-  verified build is 1,941,936 B, sha256
-  `14b127f713c6dab05eba9895ed5f071cb088447b47db4172ac6efe762cf0ce32`
-  (app `firmware.bin` 1,876,400 B, sha256
-  `924c27724745dd8422cc8b815aecb4668181c933c1f9cc6ba62d8d9dea04cb9a`,
-  static RAM 96,636 B / 29.5%; flash image 1,834,467 B / 21.9% of 8 MB).
+  verified build is 1,941,840 B, sha256
+  `7956cfefd833cdccee94ca548aad8c655f110a442bd3f6bddea8a997e700d3b5`
+  (app `firmware.bin` 1,876,304 B, sha256
+  `14c6d0fbe86547fabf95a90603127a192cf66b27841f37ba0ee7be8b9e510825`,
+  static RAM 96,636 B / 29.5%; flash image 1,834,371 B / 21.9% of 8 MB).
   For standalone USB flashing only — **do not** feed it to M5Launcher.
-- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,876,400 B, sha256
-  `924c2772…04cb9a`), the file to install into M5Launcher (WUI / SD card /
+- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,876,304 B, sha256
+  `14c6d0fb…510825`), the file to install into M5Launcher (WUI / SD card /
   serial upload; slot address is chosen by the Launcher, `0x170000` under
   official 3.1.0). Not tracked in git.
 - `m5launcher-cardputer-4mb.bin` — optional custom hybrid M5Launcher image
@@ -1225,3 +1225,20 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   `14b127f713c6dab05eba9895ed5f071cb088447b47db4172ac6efe762cf0ce32`.
   dist binaries refreshed and flashed to `0x170000` (verify_flash digest
   matched; slot headroom 24,144 B).
+- 2026-12-29 (later 4): **remove `mac-en` (typed macros assume English input).**
+  `mac-en` sent `Ctrl+Space` (next input source); on a machine that is already
+  in English input that switched it into the Chinese IME, so the macro was
+  counter-productive. Removed from the built-in table (back to 17 macros / 86
+  atoms); the IME notes on `mac-terminal`, `mac-browser`, `win-terminal`,
+  `win-browser` and in the manual/README stay, now saying to keep the target in
+  English input and switch manually if an IME is active (no input-switch macro).
+  `tools/keycmd_regress.py`: expects 17 built-ins again, catalog without
+  `mac-en`, `run mac-en` plan case dropped; full run 22 passed / 0 warnings /
+  0 failed (TLS heap flat 74,676 B ×3, heartbeat txerr=0, no panic, Target OS
+  restored to mac). Build: RAM 96,636 B / 29.5%, Flash 1,834,371 B / 21.9%;
+  `firmware.bin` 1,876,304 B sha256
+  `14c6d0fbe86547fabf95a90603127a192cf66b27841f37ba0ee7be8b9e510825`,
+  `firmware.factory.bin` 1,941,840 B sha256
+  `7956cfefd833cdccee94ca548aad8c655f110a442bd3f6bddea8a997e700d3b5`.
+  dist binaries refreshed and flashed to `0x170000` (verify_flash digest
+  matched; slot headroom 24,240 B).

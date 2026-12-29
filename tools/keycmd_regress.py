@@ -272,13 +272,13 @@ def main():
         # ---- built-in demo macros: compile-only check (no HID traffic) ----
         out = "\n".join(sess.cmd("~macro check\r", "[cmd] ~ ready=1", timeout=2.5))
         m = rx_any(out, r"\[macro\] check (ok|FAIL) builtins=(\d+) bad=(\d+) atoms=(\d+)")
-        if m and m.group(1) == "ok" and int(m.group(2)) >= 18 and m.group(3) == "0":
+        if m and m.group(1) == "ok" and int(m.group(2)) >= 17 and m.group(3) == "0":
             rep.add("PASS", "demo macros", f"{m.group(2)} built-ins compile cleanly ({m.group(4)} atoms)")
         else:
             rep.add("FAIL", "demo macros", "built-in compile check failed (see log)")
 
         names = set(re.findall(r"\[macro\]\s+(?:builtin|SD)\s+(\S+)", sd_out))
-        if names and {"mac-en", "mac-lock", "win-lock", "linux-lock", "mute"} <= names:
+        if names and {"mac-lock", "win-lock", "linux-lock", "mute"} <= names:
             rep.add("PASS", "macro catalog", "mac/win/linux presets + media keys listed")
         else:
             rep.add("WARN", "macro catalog", f"expected presets missing (got {len(names)} macros)")
@@ -298,7 +298,6 @@ def main():
             ("take a screenshot on linux", "Macro: linux-shot"),
             ("mute", "Macro: mute"),
             ("key ctrl+cmd+q", "HID key: ctrl+cmd+q"),
-            ("run mac-en", "Macro: mac-en"),
         ]
         bad_cases = []
         for task, want in plan_cases:
