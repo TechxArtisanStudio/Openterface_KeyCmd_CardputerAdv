@@ -12,15 +12,27 @@ UI.
   over BLE; `G0` side button toggles a latched mouse layer (gyro tilt moves the
   pointer, `Ctrl`/`Opt` = left/right click, `z/x/c` + `w/s` fallback),
   double-click `G0` sends an absolute-mouse centre report.
-- **Macro engine** — built-in macros plus `/macros/*.txt` from microSD.
+- **Macro engine** — 17 built-in demo macros (`hello`, `terminal`, `mute`,
+  `volup`, `voldown`, `mac-lock` / `mac-terminal` / `mac-browser` / `mac-shot`,
+  `win-lock` / `win-terminal` / `win-browser` / `win-shot` / `win-files`,
+  `linux-lock` / `linux-terminal` / `linux-shot`) that only lock, open, grab a
+  screenshot or adjust volume — plus `/macros/*.txt` from microSD (listed
+  together with the built-ins; an SD file with the same name overrides the
+  built-in).
 - **Info tab** — link/RSSI/USB/battery/firmware, bond count, ECM IP/link.
 - **SSH terminal** — libssh2 1.11.1 on mbedTLS over the KeyMod BLE-Eth tunnel
   (password auth, VT100/ANSI terminal, 64-line scrollback, Opt scroll/remote
   mode).
 - **Agent (LLM planner)** — asks an OpenAI-compatible chat model for a JSON
-  plan (`{"title":"…","steps":[…]}`, steps: HID type / macro / SSH command /
-  ping), shows a live rendered view while the reply streams, asks for approval
-  and executes the steps. When the WiFi station has an IP the request goes
+  plan (`{"title":"…","steps":[…]}`, steps: HID type / macro / key combo /
+  SSH command / ping), shows a live rendered view while the reply streams, asks
+  for approval and executes the steps. A **Target OS** row on the Agent page
+  (Auto / macOS / Windows / Linux, saved in NVS as `kmcomp/targetOs`) steers
+  the planner and the offline fallback to the `mac-*` / `win-*` / `linux-*`
+  presets; in Auto mode the OS is inferred from the task and defaults to macOS.
+  Without credentials the local mock simulator / rule fallback resolves demo
+  tasks such as `lock my mac`, `open terminal on windows`, `mute` or
+  `key ctrl+cmd+q` to a preset macro or `{"action":"key","keys":"…"}` step. When the WiFi station has an IP the request goes
   directly to the endpoint over HTTP(S); otherwise it falls back to the
   USB-CDC host bridge `cardputer-keymod/tools/llm_bridge.py`; without
   credentials the device runs a local mock simulator.

@@ -11,18 +11,52 @@ static const int SD_MISO = 39;
 static const int SD_MOSI = 14;
 static const int SD_CS = 12;
 
-static const char *BUILTIN[][2] = {
-    {"hello",
+// Built-in demo macros (flash-resident, always listed; an SD macro of the
+// same name in /macros/<name>.txt overrides the built-in). They only press
+// shortcuts that lock the screen, open common apps, take a screenshot or
+// adjust media volume -- nothing destructive, no shell commands.
+struct BuiltinMacro {
+  const char *name;
+  const char *desc;
+  const char *body;
+};
+
+static const BuiltinMacro BUILTIN[] = {
+    {"hello", "type a Hello greeting and press Enter",
      "# built-in demo: type text and press Enter on the target\n"
      "type Hello from KeyCmd!\n"
      "key enter\n"},
-    {"terminal",
+    {"terminal", "open a terminal on Linux desktops and run uname -a",
      "# open a terminal on most Linux desktops, then run a command\n"
      "key ctrl+alt+t\n"
      "delay 800\n"
      "type uname -a\n"
      "key enter\n"},
+    // universal media keys
+    {"mute", "mute audio (all OS)", "media mute\n"},
+    {"volup", "volume up (all OS)", "media volup\n"},
+    {"voldown", "volume down (all OS)", "media voldown\n"},
+    // macOS
+    {"mac-lock", "lock the screen on macOS (Ctrl+Cmd+Q)", "key ctrl+cmd+q\n"},
+    {"mac-terminal", "open Terminal on macOS via Spotlight",
+     "key cmd+space\ndelay 800\ntype Terminal\ndelay 300\nkey enter\n"},
+    {"mac-browser", "open Safari on macOS via Spotlight",
+     "key cmd+space\ndelay 800\ntype Safari\ndelay 300\nkey enter\n"},
+    {"mac-shot", "take a full screenshot on macOS (Cmd+Shift+3, saves to Desktop)", "key cmd+shift+3\n"},
+    // Windows
+    {"win-lock", "lock Windows (Win+L)", "key win+l\n"},
+    {"win-terminal", "open cmd on Windows via Run (Win+R)",
+     "key win+r\ndelay 800\ntype cmd\ndelay 300\nkey enter\n"},
+    {"win-browser", "open Edge on Windows via Run (Win+R)",
+     "key win+r\ndelay 800\ntype msedge\ndelay 300\nkey enter\n"},
+    {"win-shot", "open the Snipping Tool on Windows (Win+Shift+S)", "key win+shift+s\n"},
+    {"win-files", "open File Explorer on Windows (Win+E)", "key win+e\n"},
+    // Linux desktops (GNOME / KDE / XFCE defaults)
+    {"linux-lock", "lock the screen on Linux (Super+L)", "key win+l\n"},
+    {"linux-terminal", "open a terminal on Linux (Ctrl+Alt+T)", "key ctrl+alt+t\n"},
+    {"linux-shot", "take a screenshot on Linux (PrtSc)", "key prtsc\n"},
 };
+static const size_t BUILTIN_COUNT = sizeof(BUILTIN) / sizeof(BUILTIN[0]);
 
 // ---------------------------------------------------------------------------
 // key helpers
@@ -213,9 +247,13 @@ void MacroEngine::refresh() {
         String nm = f.name();
         int slash = nm.lastIndexOf('/');
         if (slash >= 0) nm = nm.substring(slash + 1);
+        // display/planner name without the .txt suffix, so /macros/mac-lock.txt
+        // overrides the built-in "mac-lock"
         if (nm.length() && !nm.startsWith(".") && !nm.startsWith("_")) {
+          String name = nm;
+          if (name.endsWith(".txt") || name.endsWith(".TXT")) name = name.substring(0, name.length() - 4);
           MacroFile m;
-          m.name = nm;
+          m.name = name;
           m.path = String("/macros/") + nm;
           m.onSd = true;
           _files.push_back(m);
@@ -225,14 +263,23 @@ void MacroEngine::refresh() {
       dir.close();
     }
   }
-  if (_files.empty()) {
-    for (size_t i = 0; i < sizeof(BUILTIN) / sizeof(BUILTIN[0]); i++) {
-      MacroFile m;
-      m.name = String(BUILTIN[i][0]);
-      m.path = "";
-      m.onSd = false;
-      _files.push_back(m);
+  // Built-in demo macros are always listed. An SD macro with the same name
+  // wins; the built-in is then skipped (the SD file can live in subfolders or
+  // keep any extension, its displayed name is what matters).
+  for (size_t i = 0; i < BUILTIN_COUNT; i++) {
+    bool overridden = false;
+    for (size_t k = 0; k < _files.size(); k++) {
+      if (_files[k].name == BUILTIN[i].name) {
+        overridden = true;
+        break;
+      }
     }
+    if (overridden) continue;
+    MacroFile m;
+    m.name = String(BUILTIN[i].name);
+    m.path = "";
+    m.onSd = false;
+    _files.push_back(m);
   }
 }
 
@@ -250,8 +297,8 @@ bool MacroEngine::startFile(int index) {
     body = f.readString();
     f.close();
   } else {
-    for (size_t i = 0; i < sizeof(BUILTIN) / sizeof(BUILTIN[0]); i++) {
-      if (m.name == BUILTIN[i][0]) body = BUILTIN[i][1];
+    for (size_t i = 0; i < BUILTIN_COUNT; i++) {
+      if (m.name == BUILTIN[i].name) body = BUILTIN[i].body;
     }
   }
   return startText(m.name, body);
@@ -318,6 +365,54 @@ bool MacroEngine::selfTest(String &detail) {
            flagged ? 1 : 0, abortOk ? 1 : 0);
   detail = d;
   return ok;
+}
+
+// "name (description), ..." for every currently listed macro (SD macros have
+// no description), used by the Agent planner prompt.
+String MacroEngine::catalogText() const {
+  String out;
+  for (size_t i = 0; i < _files.size(); i++) {
+    if (out.length()) out += ", ";
+    out += _files[i].name;
+    if (!_files[i].onSd) {
+      for (size_t k = 0; k < BUILTIN_COUNT; k++) {
+        if (_files[i].name == BUILTIN[k].name) {
+          out += " (";
+          out += BUILTIN[k].desc;
+          out += ")";
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Compile every built-in demo macro body without running it (no KeyMod
+// traffic, no HID output). Returns false if any body has a bad line.
+bool MacroEngine::checkBuiltins(String &detail) {
+  if (_running) {
+    detail = "busy";
+    return false;
+  }
+  String prevErr = _lastErr;
+  int bad = 0;
+  size_t total = 0;
+  for (size_t i = 0; i < BUILTIN_COUNT; i++) {
+    bool ok = compile(BUILTIN[i].body);
+    size_t atoms = _atoms.size();
+    bool clean = ok && _lastErr.length() == 0;
+    Serial.printf("[macro] check %s %s atoms=%u%s%s\n", clean ? "ok" : "FAIL", BUILTIN[i].name, (unsigned)atoms,
+                  _lastErr.length() ? " err=" : "", _lastErr.c_str());
+    if (!clean) bad++;
+    total += atoms;
+  }
+  _atoms.clear();
+  _lastErr = prevErr;
+  char d[72];
+  snprintf(d, sizeof(d), "builtins=%u bad=%d atoms=%u", (unsigned)BUILTIN_COUNT, bad, (unsigned)total);
+  detail = d;
+  return bad == 0;
 }
 
 void MacroEngine::abort() {

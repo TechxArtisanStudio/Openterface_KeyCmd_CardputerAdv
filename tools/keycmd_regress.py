@@ -12,6 +12,9 @@ Runs the same checks as the manual regression:
      - I  (BLE-Eth INFO / PING / work-mode probe)
      - K  (device dump)
      - S  (SD / macro list)
+     - ~macro check + ~plan local <task>: built-in demo macros compile with
+       zero bad lines, and the offline planner resolves demo tasks to the right
+       preset macro / key step (plan only: never approved, no HID sent)
      - f  (tap an inert HID key, F20, exercises the BLE notify path)
      - ~wifi tls <host> <port> repeated N rounds: handshake + HTTP read,
        heap must return to the same level every round (leak check)
@@ -256,8 +259,8 @@ def main():
         else:
             rep.add("FAIL", "device dump", f"st={m.group(1) if m else '?'} unsup={unsup}")
 
-        out = "\n".join(sess.cmd("S", "[cmd] S ready=1"))
-        m = rx_any(out, r"\[macro\] sd=(\d) files=(\d+)")
+        sd_out = "\n".join(sess.cmd("S", "[cmd] S ready=1"))
+        m = rx_any(sd_out, r"\[macro\] sd=(\d) files=(\d+)")
         if m:
             if m.group(1) == "1":
                 rep.add("PASS", "SD mount list", f"sd=1 files={m.group(2)}")
@@ -265,6 +268,39 @@ def main():
                 rep.add("WARN", "SD mount list", f"sd=0 files={m.group(2)}")
         else:
             rep.add("WARN", "SD mount list", "no '[macro] sd=' reply")
+
+        # ---- built-in demo macros: compile-only check (no HID traffic) ----
+        out = "\n".join(sess.cmd("~macro check\r", "[cmd] ~ ready=1", timeout=2.5))
+        m = rx_any(out, r"\[macro\] check (ok|FAIL) builtins=(\d+) bad=(\d+) atoms=(\d+)")
+        if m and m.group(1) == "ok" and int(m.group(2)) >= 17 and m.group(3) == "0":
+            rep.add("PASS", "demo macros", f"{m.group(2)} built-ins compile cleanly ({m.group(4)} atoms)")
+        else:
+            rep.add("FAIL", "demo macros", "built-in compile check failed (see log)")
+
+        names = set(re.findall(r"\[macro\]\s+(?:builtin|SD)\s+(\S+)", sd_out))
+        if names and {"mac-lock", "win-lock", "linux-lock", "mute"} <= names:
+            rep.add("PASS", "macro catalog", "mac/win/linux presets + media keys listed")
+        else:
+            rep.add("WARN", "macro catalog", f"expected presets missing (got {len(names)} macros)")
+
+        # ---- Agent offline planner: plan-only checks, never approved ----
+        plan_cases = [
+            ("lock my mac", "Macro: mac-lock"),
+            ("open terminal on windows", "Macro: win-terminal"),
+            ("take a screenshot on linux", "Macro: linux-shot"),
+            ("mute", "Macro: mute"),
+            ("key ctrl+cmd+q", "HID key: ctrl+cmd+q"),
+        ]
+        bad_cases = []
+        for task, want in plan_cases:
+            out = "\n".join(sess.cmd(f"~plan local {task}\r", "[cmd] ~ ready=1", timeout=2.0))
+            got = grab(out, r"\[plan\]\s+1 kind=\d+\s+(.*)")
+            if got != want:
+                bad_cases.append(f"{task!r} -> {got!r} (want {want!r})")
+        if not bad_cases:
+            rep.add("PASS", "agent plan (local)", f"{len(plan_cases)} demo tasks resolved to preset/key steps")
+        else:
+            rep.add("FAIL", "agent plan (local)", "; ".join(bad_cases))
 
         if not args.no_hid:
             out = "\n".join(sess.cmd("f", "[cmd] f ready=1"))

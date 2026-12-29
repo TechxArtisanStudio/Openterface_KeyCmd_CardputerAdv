@@ -46,6 +46,11 @@ class MacroEngine {
   // Compile-only self-check of the script grammar (no KeyMod traffic, works
   // without a microSD card). Fills detail with a short result summary.
   bool selfTest(String &detail);
+  // Compile-only check of every built-in demo macro body; detail is
+  // "builtins=N bad=N atoms=N".
+  bool checkBuiltins(String &detail);
+  // "name (description), ..." for the currently listed macros (planner prompt).
+  String catalogText() const;
   void abort();
   void pump(KeyModClient &km);
 

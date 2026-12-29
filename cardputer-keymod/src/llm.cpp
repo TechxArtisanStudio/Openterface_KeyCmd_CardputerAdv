@@ -10,6 +10,28 @@ LlmClient LLM;
 
 static const char *LLM_NS = "kmcomp";
 
+static String normTargetOs(String s) {
+  s.toLowerCase();
+  s.trim();
+  if (s == "mac" || s == "macos" || s == "osx" || s == "macbook") return "mac";
+  if (s == "win" || s == "windows") return "win";
+  if (s == "linux") return "linux";
+  return "auto";
+}
+
+// simple whole-word match in a lower-cased ASCII string
+static bool hasWord(const String &low, const char *w) {
+  int wl = (int)strlen(w);
+  int pos = 0;
+  while ((pos = low.indexOf(w, pos)) >= 0) {
+    bool lb = (pos == 0) || !isalnum((unsigned char)low[pos - 1]);
+    bool rb = (pos + wl >= (int)low.length()) || !isalnum((unsigned char)low[pos + wl]);
+    if (lb && rb) return true;
+    pos += wl;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------------------
 // config persistence
 // ---------------------------------------------------------------------------
@@ -23,13 +45,16 @@ void LlmClient::load() {
   sttUrl = p.isKey("sttUrl") ? p.getString("sttUrl", "") : "";
   sttModel = p.isKey("sttModel") ? p.getString("sttModel", "whisper-1") : "whisper-1";
   sttKey = p.isKey("sttKey") ? p.getString("sttKey", "") : "";
+  targetOs = p.isKey("targetOs") ? p.getString("targetOs", "auto") : "auto";
   p.end();
   if (url.length() == 0) url = "mock";
   if (model.length() == 0) model = "mock-model";
   if (sttModel.length() == 0) sttModel = "whisper-1";
+  targetOs = normTargetOs(targetOs);
 }
 
 void LlmClient::save() {
+  targetOs = normTargetOs(targetOs);
   Preferences p;
   p.begin(LLM_NS, false);
   p.putString("llmUrl", url);
@@ -38,6 +63,7 @@ void LlmClient::save() {
   p.putString("sttUrl", sttUrl);
   p.putString("sttModel", sttModel);
   p.putString("sttKey", sttKey);
+  p.putString("targetOs", targetOs);
   p.end();
 }
 
@@ -48,14 +74,92 @@ void LlmClient::resetDefaults() {
   sttUrl = "";
   sttModel = "whisper-1";
   sttKey = "";
+  targetOs = "auto";
   save();
 }
 
 void LlmClient::begin() {
   load();
-  Serial.printf("[llm] config url=%s model=%s keylen=%u mode=%s stturl=%s sttmodel=%s sttkeylen=%u\n",
+  Serial.printf("[llm] config url=%s model=%s keylen=%u mode=%s stturl=%s sttmodel=%s sttkeylen=%u targetos=%s\n",
                 url.c_str(), model.c_str(), (unsigned)key.length(), modeText().c_str(), sttUrl.c_str(),
-                sttModel.c_str(), (unsigned)sttKey.length());
+                sttModel.c_str(), (unsigned)sttKey.length(), targetOs.c_str());
+}
+
+String LlmClient::targetOsLabel() const {
+  if (targetOs == "mac") return "macOS";
+  if (targetOs == "win") return "Windows";
+  if (targetOs == "linux") return "Linux";
+  return "Auto";
+}
+
+void LlmClient::cycleTargetOs() {
+  if (targetOs == "auto") targetOs = "mac";
+  else if (targetOs == "mac") targetOs = "win";
+  else if (targetOs == "win") targetOs = "linux";
+  else targetOs = "auto";
+  save();
+}
+
+void LlmClient::setTargetOs(const String &os) {
+  targetOs = normTargetOs(os);
+  save();
+}
+
+// Fixed setting wins; in "auto" mode infer from words in the task, default macOS.
+String LlmClient::resolveOs(const String &task) const {
+  if (targetOs == "mac" || targetOs == "win" || targetOs == "linux") return targetOs;
+  String low = task;
+  low.toLowerCase();
+  if (low.indexOf("linux") >= 0 || low.indexOf("ubuntu") >= 0 || low.indexOf("gnome") >= 0 || low.indexOf("kde") >= 0) {
+    return "linux";
+  }
+  if (low.indexOf("windows") >= 0 || low.indexOf("win10") >= 0 || low.indexOf("win11") >= 0 || hasWord(low, "win")) {
+    return "win";
+  }
+  if (low.indexOf("mac") >= 0 || low.indexOf("osx") >= 0) return "mac";
+  return "mac";
+}
+
+bool LlmClient::demoMacroFor(const String &task, String &macroName) const {
+  macroName = "";
+  String low = task;
+  low.toLowerCase();
+  String os = resolveOs(low);
+  String name = "";
+  if (hasWord(low, "hello")) {
+    name = "hello";
+  } else if (low.indexOf("mute") >= 0) {
+    name = "mute";
+  } else if (low.indexOf("volume up") >= 0 || low.indexOf("vol up") >= 0 || low.indexOf("louder") >= 0 ||
+             hasWord(low, "volup")) {
+    name = "volup";
+  } else if (low.indexOf("volume down") >= 0 || low.indexOf("vol down") >= 0 || low.indexOf("quieter") >= 0 ||
+             hasWord(low, "voldown")) {
+    name = "voldown";
+  } else if (low.indexOf("lock") >= 0) {
+    name = os + "-lock";
+  } else if (low.indexOf("screenshot") >= 0 || low.indexOf("screen shot") >= 0 || low.indexOf("screen grab") >= 0 ||
+             hasWord(low, "shot") || hasWord(low, "snip")) {
+    name = os + "-shot";
+  } else if (low.indexOf("browser") >= 0 || hasWord(low, "safari") || hasWord(low, "edge") || hasWord(low, "chrome") ||
+             hasWord(low, "firefox") || hasWord(low, "internet") || hasWord(low, "web")) {
+    if (os != "linux") name = os + "-browser";  // no browser preset for Linux
+  } else if (hasWord(low, "terminal") || hasWord(low, "shell") || hasWord(low, "cmd") ||
+             hasWord(low, "console") || low.indexOf("command prompt") >= 0) {
+    name = os + "-terminal";
+  } else if (os == "win" && (hasWord(low, "explorer") || low.indexOf("file manager") >= 0 || hasWord(low, "files") ||
+                             hasWord(low, "folder"))) {
+    name = "win-files";
+  }
+  if (name.length() == 0) return false;
+  const auto &fs = Macros.files();
+  for (size_t k = 0; k < fs.size(); k++) {
+    if (fs[k].name == name) {
+      macroName = name;
+      return true;
+    }
+  }
+  return false;
 }
 
 bool LlmClient::isMock() const {
@@ -312,6 +416,33 @@ static bool parsePlanContent(const String &content, std::vector<LlmStep> &steps,
       st.kind = 2;
       st.arg = cmd;
       st.label = String("SSH: ") + cmd;
+    } else if (action == "key" || action == "keys" || action == "shortcut" || action == "hotkey") {
+      String keys;
+      if (!objString(obj, "keys", keys)) {
+        if (!objString(obj, "combo", keys)) objString(obj, "arg", keys);
+      }
+      keys.trim();
+      keys.toLowerCase();
+      String clean;
+      for (size_t k = 0; k < keys.length(); k++) {
+        char c = keys[k];
+        if (c == ' ') continue;
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+') {
+          clean += c;
+        } else {
+          clean = "";
+          break;
+        }
+      }
+      if (clean.length() == 0 || clean.length() > 32 || clean[0] == '+' ||
+          clean[clean.length() - 1] == '+' || clean.indexOf("++") >= 0) {
+        err = "key step missing/invalid keys";
+        steps.clear();
+        return false;
+      }
+      st.kind = 4;
+      st.arg = clean;
+      st.label = String("HID key: ") + clean;
     } else if (action == "ping") {
       st.kind = 3;
       st.arg = "192.168.20.2";
@@ -350,9 +481,15 @@ static String sanitizeForStep(String t) {
   return t;
 }
 
-static String mockAssistantContent(const String &task) {
+static String mockAssistantContent(const String &task, const String &demoMacro, const String &demoKey) {
   String low = task;
   low.toLowerCase();
+  if (demoMacro.length()) {
+    return String("{\"title\":\"Demo macro\",\"steps\":[{\"action\":\"run\",\"name\":\"") + demoMacro + "\"}]}";
+  }
+  if (demoKey.length()) {
+    return String("{\"title\":\"Key combo\",\"steps\":[{\"action\":\"key\",\"keys\":\"") + demoKey + "\"}]}";
+  }
   String txt = sanitizeForStep(task);
   if (txt.length() == 0) txt = "mock ok";
   String c = String("{\"title\":\"Mock plan\",\"steps\":[{\"action\":\"type\",\"text\":\"") + txt + "\"},{\"action\":\"run\",\"name\":\"hello\"},{\"action\":\"ping\"}";
@@ -550,7 +687,20 @@ bool LlmClient::plan(const String &task, String &source, String &err, std::vecto
     source = "LLM mock";
     // wrap mock content in the real chat-completions JSON envelope so the
     // same response parser is exercised end-to-end
-    String mock = mockAssistantContent(task);
+    String demoMacro, demoKey;
+    String lowTask = task;
+    lowTask.toLowerCase();
+    lowTask.trim();
+    if (lowTask.startsWith("key ")) {
+      String rawKey = lowTask.substring(4);
+      for (size_t k = 0; k < rawKey.length(); k++) {
+        char c = rawKey[k];
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+') demoKey += c;
+      }
+    } else {
+      demoMacroFor(task, demoMacro);
+    }
+    String mock = mockAssistantContent(task, demoMacro, demoKey);
     String resp = String("{\"id\":\"chatcmpl-mock\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"") +
                   jsonEscape(mock) + "\"},\"finish_reason\":\"stop\"}]}";
     Serial.printf("[llm] mock reply %u bytes\n", (unsigned)resp.length());
@@ -561,18 +711,29 @@ bool LlmClient::plan(const String &task, String &source, String &err, std::vecto
   } else {
     source = String("LLM ") + (model.length() ? model : String("default"));
     String sys = String(
-                     "You are an automation planner for the KeyCmd Cardputer app (controls an Openterface KeyMod KVM). Reply with ONLY a JSON object, no prose and no "
-                     "markdown, in the form {\"title\":\"<short plan title, max 40 ASCII chars>\",\"steps\":[<step>,...]}. "
-                     "Allowed steps: {\"action\":\"type\",\"text\":\"<text to type over USB HID>\"}, "
-                     "{\"action\":\"run\",\"name\":\"<macro name>\"} (macros: ");
-    const auto &fs = Macros.files();
-    for (size_t i = 0; i < fs.size(); i++) {
-      if (i) sys += ", ";
-      sys += fs[i].name;
+        "You are an automation planner for the KeyCmd Cardputer app (controls an Openterface KeyMod KVM). "
+        "Reply with ONLY a JSON object, no prose and no markdown, in the form "
+        "{\"title\":\"<short plan title, max 40 ASCII chars>\",\"steps\":[<step>,...]}. Target OS: ");
+    if (targetOs == "auto") {
+      sys += "not specified in settings (infer from the task text; assume macOS if unstated)";
+    } else {
+      sys += targetOsLabel();
+      sys += " (use ";
+      sys += targetOs == "mac" ? "mac-*" : (targetOs == "win" ? "win-*" : "linux-*");
+      sys += " presets; do not use other OS presets unless the user explicitly asks)";
     }
     sys += String(
-        "), {\"action\":\"ssh\",\"cmd\":\"<shell command>\"} (only when an SSH shell is connected), "
-        "{\"action\":\"ping\"} (NET_PING 192.168.20.2). Use at most 8 steps. Use plain ASCII English text.");
+        ". Allowed steps: {\"action\":\"type\",\"text\":\"<literal ASCII text to type over USB HID>\"}, "
+        "{\"action\":\"run\",\"name\":\"<macro name>\"} (preset macros: ");
+    sys += Macros.catalogText();
+    sys += String(
+        "), {\"action\":\"key\",\"keys\":\"<shortcut combo like ctrl+cmd+q or win+l>\"} (press a shortcut; modifiers: ctrl shift alt cmd opt win; "
+        "key names: a-z 0-9 enter esc tab space backspace del up down left right home end pgup pgdn f1-f12 prtsc), "
+        "{\"action\":\"ssh\",\"cmd\":\"<shell command>\"} (only when an SSH shell is connected), "
+        "{\"action\":\"ping\"} (NET_PING 192.168.20.2). "
+        "Prefer run with the preset macro that matches the target OS (mac-* = macOS, win-* = Windows, linux-* = Linux); "
+        "use key for any other shortcut; use type only for literal text; never use destructive shell commands unless asked. "
+        "Use at most 8 steps. Use plain ASCII English text.");
     String usr = String("Task: ") + task;
     if (!chat(sys, usr, content, err, true)) {
       lastError = err;

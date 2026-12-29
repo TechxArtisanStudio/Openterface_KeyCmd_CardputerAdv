@@ -911,18 +911,20 @@ static bool jsonKeyStrTol(const String &obj, const char *key, String &out) {
 //   4. ping  192.168.20.2
 // Returns false while the object is still too incomplete to show anything.
 static bool planStepLines(const String &obj, int idx, int cols, std::vector<String> &out) {
-  String action, text, name, cmd;
+  String action, text, name, cmd, keys;
   jsonKeyStrTol(obj, "action", action);
   action.trim();
   action.toLowerCase();
   jsonKeyStrTol(obj, "text", text);
   if (!jsonKeyStrTol(obj, "name", name)) jsonKeyStrTol(obj, "macro", name);
   if (!jsonKeyStrTol(obj, "cmd", cmd)) jsonKeyStrTol(obj, "command", cmd);
+  if (!jsonKeyStrTol(obj, "keys", keys)) jsonKeyStrTol(obj, "combo", keys);
   if (action.length() == 0) {
     // streaming: the action key may arrive after its argument
     if (text.length()) action = "type";
     else if (name.length()) action = "run";
     else if (cmd.length()) action = "ssh";
+    else if (keys.length()) action = "key";
     else return false;
   }
   String verb, arg;
@@ -938,6 +940,10 @@ static bool planStepLines(const String &obj, int idx, int cols, std::vector<Stri
     if (cmd.length() == 0) return false;
     verb = "ssh  ";
     arg = cmd;
+  } else if (action == "key" || action == "keys" || action == "shortcut" || action == "hotkey") {
+    if (keys.length() == 0) return false;
+    verb = "key  ";
+    arg = keys;
   } else if (action == "ping") {
     verb = "ping ";
     arg = "192.168.20.2";
@@ -1173,39 +1179,53 @@ static void drawAgentTab() {
     if (mt.length() > 14) mt = mt.substring(0, 14);
     put(238 - mt.length() * 6, 35, mt.c_str(), LLM.isMock() ? C_AMBER : C_GRN);
 
+    // six rows at 10 px pitch: 0 Task, 1 Target OS, 2 Plan, 3 Voice, 4 LLM cfg, 5 WiFi cfg
+    int y = 44;
     bool sel0 = (agentSel == 0);
     uint16_t bg0 = sel0 ? C_SELBG : C_BG;
-    if (sel0) D.fillRect(0, 44, 240, 12, C_SELBG);
-    put(4, 46, sel0 ? "> Task:" : "  Task:", sel0 ? C_TXT : C_DIM, bg0);
+    if (sel0) D.fillRect(0, y, 240, 10, C_SELBG);
+    put(4, y + 2, sel0 ? "> Task:" : "  Task:", sel0 ? C_TXT : C_DIM, bg0);
     String tv = agentTask;
     if (agentEdit) tv += "_";
     if (tv.length() == 0 && !agentEdit) tv = "(empty)";
-    putClipped(46, 46, tv, sel0 ? C_TXT : C_CYAN, bg0, 31);
+    putClipped(46, y + 2, tv, sel0 ? C_TXT : C_CYAN, bg0, 31);
 
+    y += 10;
     bool sel1 = (agentSel == 1);
     uint16_t bg1 = sel1 ? C_SELBG : C_BG;
-    if (sel1) D.fillRect(0, 56, 240, 12, C_SELBG);
-    put(4, 58, sel1 ? "> Plan with LLM" : "  Plan with LLM", sel1 ? C_TXT : C_GRN, bg1);
+    if (sel1) D.fillRect(0, y, 240, 10, C_SELBG);
+    put(4, y + 2, sel1 ? "> Target OS:" : "  Target OS:", sel1 ? C_TXT : C_AMBER, bg1);
+    String osl = LLM.targetOsLabel();
+    put(238 - (int)osl.length() * 6, y + 2, osl.c_str(), sel1 ? C_TXT : C_CYAN, bg1);
 
+    y += 10;
     bool sel2 = (agentSel == 2);
     uint16_t bg2 = sel2 ? C_SELBG : C_BG;
-    if (sel2) D.fillRect(0, 68, 240, 12, C_SELBG);
-    put(4, 70, sel2 ? "> Voice input (mic)" : "  Voice input (mic)", sel2 ? C_TXT : C_AMBER, bg2);
+    if (sel2) D.fillRect(0, y, 240, 10, C_SELBG);
+    put(4, y + 2, sel2 ? "> Plan with LLM" : "  Plan with LLM", sel2 ? C_TXT : C_GRN, bg2);
 
+    y += 10;
     bool sel3 = (agentSel == 3);
     uint16_t bg3 = sel3 ? C_SELBG : C_BG;
-    if (sel3) D.fillRect(0, 80, 240, 12, C_SELBG);
-    snprintf(buf, sizeof(buf), "%c LLM config (%s)", sel3 ? '>' : ' ', LLM.isMock() ? "mock" : "endpoint");
-    put(4, 82, buf, sel3 ? C_TXT : C_CYAN, bg3);
+    if (sel3) D.fillRect(0, y, 240, 10, C_SELBG);
+    put(4, y + 2, sel3 ? "> Voice input (mic)" : "  Voice input (mic)", sel3 ? C_TXT : C_AMBER, bg3);
 
+    y += 10;
     bool sel4 = (agentSel == 4);
     uint16_t bg4 = sel4 ? C_SELBG : C_BG;
-    if (sel4) D.fillRect(0, 92, 240, 12, C_SELBG);
+    if (sel4) D.fillRect(0, y, 240, 10, C_SELBG);
+    snprintf(buf, sizeof(buf), "%c LLM config (%s)", sel4 ? '>' : ' ', LLM.isMock() ? "mock" : "endpoint");
+    put(4, y + 2, buf, sel4 ? C_TXT : C_CYAN, bg4);
+
+    y += 10;
+    bool sel5 = (agentSel == 5);
+    uint16_t bg5 = sel5 ? C_SELBG : C_BG;
+    if (sel5) D.fillRect(0, y, 240, 10, C_SELBG);
     String ws = WIFI.gotIp() ? WIFI.ipText()
                              : (WIFI.on() ? String("connecting")
                                           : (WIFI.configured() ? String("off") : String("not set")));
-    snprintf(buf, sizeof(buf), "%c WiFi config (%s)", sel4 ? '>' : ' ', ws.c_str());
-    putClipped(4, 94, buf, sel4 ? C_TXT : C_AMBER, bg4, 39);
+    snprintf(buf, sizeof(buf), "%c WiFi config (%s)", sel5 ? '>' : ' ', ws.c_str());
+    putClipped(4, y + 2, buf, sel5 ? C_TXT : C_AMBER, bg5, 39);
 
     if (agentMsg.length())
       putClipped(6, 108, agentMsg, C_RED, C_BG, 38);
@@ -1843,14 +1863,38 @@ static bool agentPlanLocal(String t) {
           break;
         }
         st.label = String("SSH: ") + st.arg;
+      } else if (low.startsWith("key ")) {
+        String k = low.substring(4);
+        k.replace(" ", "");
+        bool kvalid = k.length() > 0 && k.length() <= 32 && k[0] != '+' && k[k.length() - 1] != '+' &&
+                      k.indexOf("++") < 0;
+        for (size_t i2 = 0; kvalid && i2 < k.length(); i2++) {
+          char c2 = k[i2];
+          if (!((c2 >= 'a' && c2 <= 'z') || (c2 >= '0' && c2 <= '9') || c2 == '+')) kvalid = false;
+        }
+        if (!kvalid) {
+          ok = false;
+          agentMsg = "Bad key combo";
+          break;
+        }
+        st.kind = 4;
+        st.arg = k;
+        st.label = String("HID key: ") + k;
       } else if (low == "ping") {
         st.kind = 3;
         st.arg = "192.168.20.2";
         st.label = "NET_PING 192.168.20.2";
       } else {
-        st.kind = 0;
-        st.arg = seg;
-        st.label = String("HID type: ") + st.arg;
+        String dm;
+        if (LLM.demoMacroFor(seg, dm) && agentFindMacro(dm) >= 0) {
+          st.kind = 1;
+          st.arg = dm;
+          st.label = String("Macro: ") + dm;
+        } else {
+          st.kind = 0;
+          st.arg = seg;
+          st.label = String("HID type: ") + st.arg;
+        }
       }
       if (agentSteps.size() >= 8) {
         ok = false;
@@ -2000,6 +2044,15 @@ static bool agentStartStep() {
       st.state = 2;
       return true;
     }
+    case 4: {  // HID key combo through the macro engine
+      String body = String("key ") + st.arg + "\n";
+      if (!Macros.startText("agent-key", body)) {
+        st.state = 3;
+        agentMsg = Macros.lastError().length() ? Macros.lastError() : "key failed";
+        return false;
+      }
+      return true;
+    }
     default:
       st.state = 3;
       agentMsg = "Unknown step";
@@ -2123,7 +2176,7 @@ static void agentTick() {
     return;
   }
   AgentStep &st = agentSteps[agentIdx];
-  if ((st.kind == 0 || st.kind == 1) && st.state == 1 && !Macros.running()) {
+  if ((st.kind == 0 || st.kind == 1 || st.kind == 4) && st.state == 1 && !Macros.running()) {
     st.state = 2;
     agentNextAt = 0;
   }
@@ -2242,11 +2295,11 @@ static void handleAgentKeys() {
     if (newFlag(cur.enter, prev.enter)) {
       if (agentCfgSel == 6) {
         LLM.save();
-        Serial.printf("[llm] saved url=%s model=%s keylen=%u stturl=%s sttmodel=%s sttkeylen=%u mode=%s\n",
+        Serial.printf("[llm] saved url=%s model=%s keylen=%u stturl=%s sttmodel=%s sttkeylen=%u mode=%s targetos=%s\n",
                       LLM.url.c_str(), LLM.model.c_str(), (unsigned)LLM.key.length(), LLM.sttUrl.c_str(),
-                      LLM.sttModel.c_str(), (unsigned)LLM.sttKey.length(), LLM.modeText().c_str());
+                      LLM.sttModel.c_str(), (unsigned)LLM.sttKey.length(), LLM.modeText().c_str(), LLM.targetOs.c_str());
         agentPhase = AgentPhase::Input;
-        agentSel = 3;
+        agentSel = 4;
         agentMsg = "";
       } else {
         agentCfgEdit = true;
@@ -2340,7 +2393,7 @@ static void handleAgentKeys() {
                         (unsigned)WIFI.pass.length(), ok ? 1 : 0, WIFI.statusText().c_str());
         }
         agentPhase = AgentPhase::Input;
-        agentSel = 4;
+        agentSel = 5;
         agentMsg = "";
       } else {
         wifiCfgEdit = true;
@@ -2392,13 +2445,13 @@ static void handleAgentKeys() {
       return;
     }
     if (newHidKey(0x52) || newChar('w')) {
-      agentSel = (agentSel + 4) % 5;
+      agentSel = (agentSel + 5) % 6;
       agentMsg = "";
       dirtyAt = now;
       return;
     }
     if (newHidKey(0x51) || newChar('s')) {
-      agentSel = (agentSel + 1) % 5;
+      agentSel = (agentSel + 1) % 6;
       agentMsg = "";
       dirtyAt = now;
       return;
@@ -2437,10 +2490,15 @@ static void handleAgentKeys() {
         agentMsg = "";
         dirtyAt = now;
       } else if (agentSel == 1) {
-        agentPlanTask();
+        LLM.cycleTargetOs();
+        Serial.printf("[llm] targetOs=%s saved\n", LLM.targetOs.c_str());
+        agentMsg = "";
+        dirtyAt = now;
       } else if (agentSel == 2) {
-        agentStartVoice();
+        agentPlanTask();
       } else if (agentSel == 3) {
+        agentStartVoice();
+      } else if (agentSel == 4) {
         agentPhase = AgentPhase::Config;
         agentCfgSel = 0;
         agentCfgEdit = false;
@@ -3850,6 +3908,40 @@ static void handleSerialConsole() {
           } else {
             Serial.println("[imu] usage: ~gyro <gx> <gy> <gz> | off | sens <px/deg> | inv x|y");
           }
+        } else if (spec == "macro check") {
+          String d;
+          bool ok = Macros.checkBuiltins(d);
+          Serial.printf("[macro] check %s %s\n", ok ? "ok" : "FAIL", d.c_str());
+        } else if (spec.startsWith("macro run ")) {
+          String nm = spec.substring(10);
+          nm.trim();
+          int idx = -1;
+          for (int i = 0; i < (int)Macros.files().size(); i++)
+            if (Macros.files()[i].name == nm) idx = i;
+          bool ok = idx >= 0 && Macros.startFile(idx);
+          Serial.printf("[macro] run name=%s found=%d ok=%d err='%s'\n", nm.c_str(), idx >= 0 ? 1 : 0, ok ? 1 : 0,
+                        Macros.lastError().c_str());
+        } else if (spec.startsWith("plan local ")) {
+          agentTask = spec.substring(11);
+          agentTask.trim();
+          agentPhase = AgentPhase::Input;
+          agentSteps.clear();
+          bool ok = agentPlanLocal(agentTask);
+          Serial.printf("[plan] local ok=%d steps=%u msg='%s' task='%s'\n", ok ? 1 : 0, (unsigned)agentSteps.size(),
+                        agentMsg.c_str(), agentTask.c_str());
+          for (size_t i = 0; i < agentSteps.size(); i++)
+            Serial.printf("[plan]   %u kind=%u %s\n", (unsigned)(i + 1), agentSteps[i].kind, agentSteps[i].label.c_str());
+          agentMsg = "";
+        } else if (spec.startsWith("plan ")) {
+          agentTask = spec.substring(5);
+          agentTask.trim();
+          agentPhase = AgentPhase::Input;
+          agentPlanTask();
+        } else if (spec == "targetos") {
+          Serial.printf("[llm] targetos=%s (%s)\n", LLM.targetOs.c_str(), LLM.targetOsLabel().c_str());
+        } else if (spec.startsWith("targetos ")) {
+          LLM.setTargetOs(spec.substring(9));
+          Serial.printf("[llm] targetos=%s (%s) saved\n", LLM.targetOs.c_str(), LLM.targetOsLabel().c_str());
         } else if (spec.length()) {
           Serial.printf("[vk] key %s\n", spec.c_str());
           vkPress(spec);

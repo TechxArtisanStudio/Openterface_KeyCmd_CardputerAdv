@@ -352,11 +352,31 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 **手把手运行一次内置宏**：
 
 1. 按 `Fn+Tab` 进菜单，再按 `2` 切到 `MACRO` 页。
-2. 用 `w`/`s` 移动选中项（内置两个宏：`hello`、`terminal`）。
+2. 用 `w`/`s` 移动选中项（内置 17 个演示宏，见下表）。
 3. 按 `Enter` 运行，屏幕显示进度条逐步执行。
 4. 想中止按 `x`；按 `l` 重新加载脚本；按 `t` 运行自检。
 
-**用自己的脚本**：把 FAT32 格式的 microSD 卡插入 Cardputer，在卡上建 `/macros/` 目录，把脚本存成 `*.txt`（例如 `/macros/hello.txt`），按 `l` 重新加载后就会出现在列表里。无卡时只用内置宏。（注：microSD 读取路径已实现，但尚未在样机上插卡实测。）
+**内置 17 个演示宏**（都只做锁屏、打开应用、截图、调音量这类安全操作，不会删除或关闭任何东西）：
+
+| 平台 | 宏名 | 作用 |
+| --- | --- | --- |
+| 通用 | `hello` | 打字 `Hello from KeyCmd!` 并回车 |
+| 通用 | `terminal` | 打开 Linux 桌面终端并执行 `uname -a` |
+| 通用 | `mute` / `volup` / `voldown` | 静音 / 音量加 / 音量减 |
+| macOS | `mac-lock` | 锁屏（Ctrl+Cmd+Q） |
+| macOS | `mac-terminal` | 用 Spotlight 打开 Terminal |
+| macOS | `mac-browser` | 用 Spotlight 打开 Safari |
+| macOS | `mac-shot` | 全屏截图到桌面（Cmd+Shift+3） |
+| Windows | `win-lock` | 锁屏（Win+L） |
+| Windows | `win-terminal` | 用 Win+R 运行 `cmd` |
+| Windows | `win-browser` | 用 Win+R 运行 `msedge` |
+| Windows | `win-shot` | 截图工具（Win+Shift+S） |
+| Windows | `win-files` | 打开资源管理器（Win+E） |
+| Linux | `linux-lock` | 锁屏（Super+L） |
+| Linux | `linux-terminal` | 打开终端（Ctrl+Alt+T） |
+| Linux | `linux-shot` | 截图（PrtSc） |
+
+**用自己的脚本**：把 FAT32 格式的 microSD 卡插入 Cardputer，在卡上建 `/macros/` 目录，把脚本存成 `*.txt`（例如 `/macros/hello.txt`），按 `l` 重新加载后就会出现在列表里。SD 里的宏和内置宏会**一起列出**（SD 优先）；同名宏（如 `/macros/mac-lock.txt`）会覆盖内置宏，显示名去掉 `.txt` 后缀。
 
 **宏语法**（每行一条，`#` 开头是注释）：
 
@@ -452,18 +472,21 @@ key enter
 
 ![Agent 流程](/media/2026/12/keycmd-manual-17-agent-flow.webp)
 
-*图 9-1：Agent 从输入任务到执行汇总的流程，以及四种步骤类型和容错机制。*
+*图 9-1：Agent 从输入任务到执行汇总的流程，以及步骤类型和容错机制。*
 
-你给出一个任务（打字或说话）→ 大模型返回一份 JSON 计划（标题 + 若干步骤）→ 你在 Plan 页确认 → KeyCmd 逐步执行 → 显示每步状态和结果汇总 `Summary: N/M OK`。步骤类型有四种：
+你给出一个任务（打字或说话）→ 大模型返回一份 JSON 计划（标题 + 若干步骤）→ 你在 Plan 页确认 → KeyCmd 逐步执行 → 显示每步状态和结果汇总 `Summary: N/M OK`。步骤类型有五种：
 
 | 类型 | 作用 |
 | --- | --- |
 | `type` | 用 HID 键盘直接打字 |
 | `macro` | 运行一个宏（见第 6 节） |
+| `key` | 按一个快捷键组合，如 `ctrl+cmd+q`、`win+l`、`alt+tab` |
 | `ssh` | 在已连接的 SSH shell 里执行命令（未连接会报错跳过） |
 | `ping` | 网络探测 |
 
-模型回复出错或连不上时，会退回本地规则规划器（页面标注 `local fallback`），不会卡死；按 `v` 可看具体错误。
+Agent 输入页有一行 **`Target OS`**（`Auto` / `macOS` / `Windows` / `Linux`，保存在 NVS）：选中它按 `Enter` 循环切换并立即保存。固定为某个系统后，规划器和离线规则都会优先选对应的 `mac-*` / `win-*` / `linux-*` 预设；`Auto` 模式根据任务文字推断（出现 mac/macos、windows、linux/ubuntu 等字样），都没提到时默认按 macOS 处理。例如选 `Auto` 时说 `lock my mac` → `mac-lock`，说 `open terminal on windows` → `win-terminal`，选 `Windows` 后说 `lock the screen` → `win-lock`。
+
+模型回复出错或连不上时，会退回本地规则规划器（页面标注 `local fallback`），不会卡死；按 `v` 可看具体错误。没配 API Key（本地模拟器）时，演示类任务（锁屏、开终端/浏览器、截图、静音、音量、`key <组合键>`）也会直接映射到对应内置宏或 `key` 步骤，可以先不联网体验。
 
 ### 9.2 手把手发第一个任务
 
@@ -472,11 +495,12 @@ key enter
 *图 9-2：Agent 输入页实机截图：选中 Task 按 `Enter` 后直接打字，光标 `_` 会显示在文字后。*
 
 1. 按 `Fn+Tab` 进菜单，再按 `5` 切到 `AGENT` 页。
-2. 用 `w`/`s` 选 `Task`，按 `Enter` 进入编辑，输入任务文字（ASCII，最多 90 字符；如 `open terminal`），按 `Enter` 完成；`Fn+Esc` 取消并还原，`Backspace` 删除。
-3. 按 `p`（或选 `Plan with LLM` 按 `Enter`）开始规划。规划中全屏实时显示模型返回的内容（边收边把 JSON 渲染成 `[plan] 标题 + 步骤`；USB 桥模式下逐字流式，WiFi 直连模式收完整回复后一次显示）。
-4. **Plan 页**：显示来源（`LLM mock` / `LLM <模型名>` / `local fallback`）和最多 8 条步骤。按 `Enter` 或 `y` 批准执行，按 `n` 取消回输入页。
-5. **执行与完成**：逐步显示状态；完成后显示 `Summary: N/M OK` 和模型总结，失败步骤标出原因。
-6. 在 Plan / Running / Done / 各页面按 `v` 可打开大模型原始回复查看器（`w`/`s` 滚动，`Fn+Esc` 返回）；完成后按 `Enter` 开始新任务，按 `c` 进入 LLM 配置。
+2. （可选）用 `w`/`s` 选 `Target OS`，按 `Enter` 切到目标电脑的系统（`Auto` / `macOS` / `Windows` / `Linux`）。
+3. 用 `w`/`s` 选 `Task`，按 `Enter` 进入编辑，输入任务文字（ASCII，最多 90 字符；如 `lock my mac`、`open terminal on windows`、`take a screenshot`），按 `Enter` 完成；`Fn+Esc` 取消并还原，`Backspace` 删除。
+4. 按 `p`（或选 `Plan with LLM` 按 `Enter`）开始规划。规划中全屏实时显示模型返回的内容（边收边把 JSON 渲染成 `[plan] 标题 + 步骤`；USB 桥模式下逐字流式，WiFi 直连模式收完整回复后一次显示）。
+5. **Plan 页**：显示来源（`LLM mock` / `LLM <模型名>` / `local fallback`）和最多 8 条步骤。按 `Enter` 或 `y` 批准执行，按 `n` 取消回输入页。
+6. **执行与完成**：逐步显示状态；完成后显示 `Summary: N/M OK` 和模型总结，失败步骤标出原因。
+7. 在 Plan / Running / Done / 各页面按 `v` 可打开大模型原始回复查看器（`w`/`s` 滚动，`Fn+Esc` 返回）；完成后按 `Enter` 开始新任务，按 `c` 进入 LLM 配置。
 
 ### 9.3 LLM / STT 配置（Agent → LLM config）
 

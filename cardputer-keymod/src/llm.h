@@ -17,7 +17,7 @@
 #include <vector>
 
 struct LlmStep {
-  int kind = 0;  // 0=type, 1=run macro, 2=ssh cmd, 3=ping
+  int kind = 0;  // 0=type, 1=run macro, 2=ssh cmd, 3=ping, 4=key combo
   String arg;
   String label;
 };
@@ -31,11 +31,19 @@ class LlmClient {
   String sttUrl;
   String sttModel;
   String sttKey;
+  // Target computer OS for the Agent presets: "auto" | "mac" | "win" | "linux"
+  String targetOs;
 
   void begin();
   void load();
   void save();
   void resetDefaults();
+  String targetOsLabel() const;                 // "Auto" | "macOS" | "Windows" | "Linux"
+  void cycleTargetOs();                         // auto -> mac -> win -> linux -> auto, saved
+  void setTargetOs(const String &os);           // normalized + saved
+  String resolveOs(const String &task) const;   // "mac" | "win" | "linux"
+  // Match common tasks to a built-in demo macro name ("" if none).
+  bool demoMacroFor(const String &task, String &macroName) const;
   bool isMock() const;
   String modeText() const;
   String hostOf(const String &u) const;

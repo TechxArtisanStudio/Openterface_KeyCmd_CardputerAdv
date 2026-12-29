@@ -23,14 +23,14 @@ frame makes the screen flicker continuously.
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
   (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
-  verified build is 1,930,336 B, sha256
-  `ba5b5a57f81a3898fa5004673c200dee61e6e217e8414c6fa68817e9788224b5`
-  (app `firmware.bin` 1,864,800 B, sha256
-  `f3c100a84732dc36ffff9940ebbeb9510dfbaa6982739cb75f0e125a2ae4355e`,
-  static RAM 96,620 B / 29.5%; flash image 1,823,167 B / 21.7% of 8 MB).
+  verified build is 1,941,744 B, sha256
+  `4e253eea051a6d6ccec46f8f2f3977efdb21757a24d28738577045a0a893b5af`
+  (app `firmware.bin` 1,876,208 B, sha256
+  `3c84c91cab277b75e3038b8e5bf8caee1581549bc0f53e0501711562c39efc5f`,
+  static RAM 96,636 B / 29.5%; flash image 1,834,275 B / 21.9% of 8 MB).
   For standalone USB flashing only — **do not** feed it to M5Launcher.
-- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,864,800 B, sha256
-  `f3c100a8…4355e`), the file to install into M5Launcher (WUI / SD card /
+- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,876,208 B, sha256
+  `3c84c91c…efc5f`), the file to install into M5Launcher (WUI / SD card /
   serial upload; slot address is chosen by the Launcher, `0x170000` under
   official 3.1.0). Not tracked in git.
 - `m5launcher-cardputer-4mb.bin` — optional custom hybrid M5Launcher image
@@ -1168,3 +1168,40 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   `firmware.factory.bin` 1,930,336 B sha256
   `ba5b5a57f81a3898fa5004673c200dee61e6e217e8414c6fa68817e9788224b5`.
   dist binaries refreshed and flashed to `0x170000`.
+- 2026-12-29 (later 2): **17 built-in demo macros + Agent Target OS + `key` step.**
+  `macros.cpp`: built-in table (flash-resident) now lists `hello`, `terminal`,
+  `mute`, `volup`, `voldown`, `mac-lock`, `mac-terminal`, `mac-browser`,
+  `mac-shot`, `win-lock`, `win-terminal`, `win-browser`, `win-shot`,
+  `win-files`, `linux-lock`, `linux-terminal`, `linux-shot` (each with a
+  one-line description); built-ins are always registered even when SD macros
+  exist (SD first, `.txt` stripped from the display/planner name, same name
+  overrides the built-in). Added `catalogText()` (planner prompt) and
+  `checkBuiltins()` (compile-only serial check).
+  `llm.cpp/.h`: new `targetOs` setting (`auto|mac|win|linux`, NVS
+  `kmcomp/targetOs`, default `auto`, shown as Auto/macOS/Windows/Linux);
+  `resolveOs()`, `demoMacroFor()` keyword mapping (lock / terminal / browser /
+  screenshot / mute / volume / files); planner prompt lists macros with
+  descriptions, states Target OS, adds `{"action":"key","keys":"…"}`; parser
+  kind 4 (`HID key: <combo>`); mock reply maps demo tasks too.
+  `main.cpp`: Agent input page has 6 rows (Task, Target OS, Plan, Voice, LLM
+  config, WiFi config) at 10 px pitch; Enter on Target OS cycles and saves;
+  `key` step runs via `Macros.startText("agent-key", "key <combo>")` and uses
+  the macro completion path; local fallback recognises `key <combo>` and demo
+  keywords; serial hooks `~macro check`, `~macro run <name>`,
+  `~plan [local] <task>`, `~targetos [auto|mac|win|linux]`.
+  Verified: `~macro check` 17 built-ins / 0 bad / 86 atoms; local plan cases
+  (lock my mac→mac-lock, terminal on windows→win-terminal, screenshot on
+  linux→linux-shot, mute→mute, key ctrl+cmd+q→HID key) pass; real LLM plan
+  “lock my mac” → `run mac-lock`, with Target OS=Windows “lock the screen” →
+  `run win-lock`, “press alt+tab” → `key alt+tab`; UI screenshots of the
+  6-row Agent page and Target OS cycling (Auto→macOS) OK.
+  `tools/keycmd_regress.py`: added demo-macro compile check + macro catalog +
+  5 plan-only local cases; full run 22 passed / 0 warnings / 0 failed
+  (TLS 3 rounds 74,688 → 74,680 → 74,688 B, heartbeat txerr=0, no panic).
+  Build: RAM 96,636 B / 29.5%, Flash 1,834,275 B / 21.9%; `firmware.bin`
+  1,876,208 B sha256
+  `3c84c91cab277b75e3038b8e5bf8caee1581549bc0f53e0501711562c39efc5f`,
+  `firmware.factory.bin` 1,941,744 B sha256
+  `4e253eea051a6d6ccec46f8f2f3977efdb21757a24d28738577045a0a893b5af`.
+  dist binaries refreshed and flashed to `0x170000` (verify_flash digest
+  matched; slot headroom 24,336 B).
