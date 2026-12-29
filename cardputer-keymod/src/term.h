@@ -16,7 +16,7 @@ class Terminal {
  public:
   static constexpr int COLS = 40;
   static constexpr int ROWS = 15;
-  static constexpr int SB_LINES = 128;          // scrollback history lines
+  static constexpr int SB_LINES = 64;           // scrollback history lines (RAM: 80 B/line)
   static constexpr uint8_t ATTR_DEFAULT = 0x07;  // fg 7 (theme fg) | bg 0 (theme bg)
 
   void reset();

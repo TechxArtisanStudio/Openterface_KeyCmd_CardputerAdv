@@ -6,8 +6,10 @@ constexpr uint16_t rgb565(int r, int g, int b) {
   return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
 
-// 16-colour ANSI palette tuned for a dark background; index 0 and 7 are mapped
-// to the theme colours passed into render().
+// 16-colour ANSI palette (RGB565 reference values, used only to classify
+// 256-colour / truecolour input). Output colours are indices into the shared
+// 4bpp back-buffer palette (kFbPalette in main.cpp); index 0 and 7 of the
+// terminal are mapped to the theme colours passed into render().
 const uint16_t PAL[16] = {
     rgb565(8, 8, 8),        // 0 black   (theme bg)
     rgb565(205, 49, 49),    // 1 red
@@ -25,6 +27,29 @@ const uint16_t PAL[16] = {
     rgb565(214, 112, 214),  // 13 bright magenta
     rgb565(41, 184, 219),   // 14 bright cyan
     rgb565(255, 255, 255),  // 15 bright white
+};
+
+// ANSI colour index -> back-buffer palette index (kFbPalette in main.cpp).
+// Slots 0-10 are the UI colours, 11-15 are terminal-only extras (blue,
+// magenta, bright blue, bright magenta, cyan); the remaining ANSI colours
+// share the nearest UI colour.
+const uint8_t ANSI_TO_PAL[16] = {
+    0,   // 0  black          -> theme bg (main.cpp passes C_BG)
+    8,   // 1  red            -> C_RED
+    6,   // 2  green          -> C_GRN
+    7,   // 3  yellow         -> C_AMBER
+    11,  // 4  blue
+    12,  // 5  magenta
+    15,  // 6  cyan
+    3,   // 7  white          -> theme fg (main.cpp passes C_TXT)
+    4,   // 8  bright black   -> C_DIM
+    8,   // 9  bright red     -> C_RED
+    6,   // 10 bright green   -> C_GRN
+    7,   // 11 bright yellow  -> C_AMBER
+    13,  // 12 bright blue
+    14,  // 13 bright magenta
+    5,   // 14 bright cyan    -> C_CYAN
+    3,   // 15 bright white   -> C_TXT
 };
 
 // nearest palette entry for a 24-bit colour (256-colour / truecolour input)
@@ -62,10 +87,11 @@ inline void blankRow(char *row, uint8_t *arow) {
   memset(arow, Terminal::ATTR_DEFAULT, Terminal::COLS);
 }
 
+// Returns a back-buffer palette index (themeFg / themeBg are palette indices).
 inline uint16_t ansiColor(uint8_t idx, uint16_t themeFg, uint16_t themeBg) {
   if (idx == 0) return themeBg;
   if (idx == 7) return themeFg;
-  return PAL[idx & 0x0F];
+  return ANSI_TO_PAL[idx & 0x0F];
 }
 
 }  // namespace

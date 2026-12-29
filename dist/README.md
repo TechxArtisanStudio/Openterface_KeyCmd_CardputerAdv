@@ -14,21 +14,24 @@ core 4.0.0 / NimBLE) in `../cardputer-keymod` and shipped in two layouts:
   hybrid in `../launcher/` (for self-built Launcher variants) is kept as an
   offline bundle.
 
-The UI is direct-draw
-(`KEYCMD_NO_BACKBUF=1`, no RGB332 back buffer / shadow) to keep heap for BLE +
-WiFi + one TLS session at the same time.
+The UI renders every frame into a static 4bpp palette back buffer (16,200 B
+BSS, 16-colour hardware palette) and only pushes dirty 8x8 tiles to the panel,
+leaving heap for BLE + WiFi + one TLS session at the same time. Do **not**
+switch back to direct draw (`KEYCMD_NO_BACKBUF=1`): repainting the panel every
+frame makes the screen flicker continuously.
 
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
   (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
-  verified build is 1,925,904 B, sha256
-  `bb949f23e26ab7225ca979f0f9c78863954d0bb7e8a702114c1ecee967582a7f`
-  (app `firmware.bin` 1,860,368 B, sha256
-  `dffe3ee8f755129c504108390f44fc0c48cd4661bbed11518d23807ca495b43b`,
-  static RAM 86,972 B / 26.5%; flash usage of the app slot 1,860,368 B).
-  For standalone USB flashing only — **do not** feed it to M5Launcher.
-- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,860,368 B, sha256
-  `dffe3ee8…495b43b`), the file to install into M5Launcher (WUI / SD card /
+  verified build is 1,925,840 B, sha256
+  `d11d3c42e1eacb70065a468312d3283bf318bfa0a2e6fb4ec0db2674dae22e2f`
+  (app `firmware.bin` 1,860,304 B, sha256
+  `276d0c9e9be092193388243df55dfedd3a1e8cd2f45a1c4d1d971d55ff367148`,
+  static RAM 102,156 B / 31.2%; flash usage of the app slot 1,860,304 B /
+  21.7% of 8 MB). For standalone USB flashing only — **do not** feed it to
+  M5Launcher.
+- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,860,304 B, sha256
+  `276d0c9e…f367148`), the file to install into M5Launcher (WUI / SD card /
   serial upload; slot address is chosen by the Launcher, `0x170000` under
   official 3.1.0). Not tracked in git.
 - `m5launcher-cardputer-4mb.bin` — optional custom hybrid M5Launcher image
@@ -419,14 +422,20 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
 
 ## P2 — WiFi config + Agent/STT over WiFi (verified 2026-12-28)
 - Coexistence design (no PSRAM, 512 KB SRAM): 7 MB `factory` partition
-  (`partitions.csv`) + `KEYCMD_NO_BACKBUF=1` direct-draw UI (drops the 32.4 KB
-  RGB332 canvas and the 32.4 KB shadow) + raw ESP-IDF `esp_wifi_init()` with a
+  (`partitions.csv`) + raw ESP-IDF `esp_wifi_init()` with a
   tuned `wifi_init_config_t` (static_rx=2, dynamic_rx=8, tx_buf_type=1,
   dynamic_tx=8, cache_tx=2, AMPDU/AMSDU/RX-BA off, mgmt_sbuf=6, nvs off, csi
   off), `WIFI_STORAGE_RAM`, `esp_wifi_set_ps(WIFI_PS_NONE)` (no modem sleep so
-  small TLS writes do not wait for a beacon). Measured: BLE ready heap ~137 KB
-  before WiFi, ~92–95 KB after joining the AP with `max` block ~49 KB;
+  small TLS writes do not wait for a beacon). Measured (final 4bpp palette
+  build, 2026-12-29): boot heap 217 KB after M5 init → 126 KB after BLE begin
+  → 83 KB after `esp_wifi_init` → 79.9 KB boot done → 73 KB BLE ready →
+  ~72.6 KB after joining the AP (`max` block ~32.7 KB). TLS handshake
+  (`~wifi tls api.siliconflow.cn 443 ok=1 ms=662 heap=33220 max=14324`)
+  works alongside BLE + WiFi; after `stop()` heap returns to ~72.2 KB.
   `~wifi off` returns to ~118 KB heap / 36.8 KB max block.
+  NOTE: the first coexistence build used `KEYCMD_NO_BACKBUF=1` (direct draw)
+  to save RAM; that was reverted on 2026-12-29 because it made the display
+  flicker — see the 2026-12-29 entry at the end of this file.
 - `src/wifi.h/cpp` (`WifiClient WIFI`): NVS namespace `kmcomp` keys
   `wifiSsid` / `wifiPass`; `begin()` loads NVS and auto-connects on boot;
   event-driven STA with reconnect backoff (cap 100 s); `loop()` retries;
@@ -491,8 +500,15 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   * Heap after a WiFi voice session: `heap=79.7–82.4 KB`, `max=36.8 KB`
     (TLS session buffers are freed after each request; BLE link stayed ready
     throughout). During the TLS session `max` drops to ~14–32 KB and min free
-    heap to ~3.5 KB, so the 32.4 KB bench screenshot sprite can fail while a
-    TLS session is open (screenshots work again afterwards).
+    heap to ~3.5 KB; heap-hungry operations started while a TLS session is
+    open can fail until it closes.
+  * 2026-12-29 (4bpp palette build): STT *over WiFi* is now memory-marginal:
+    with BLE links connected + the Agent tab open, free heap right before
+    `HttpConn::begin()` is ~64 KB (vs ~73 KB in the idle `~wifi tls` probe),
+    and `mbedtls_ssl_set_hostname` fails with `(-141)` =
+    `PSA_ERROR_INSUFFICIENT_MEMORY` → `[voice] wifi stt begin failed: TLS
+    connect failed`. Voice over the USB bridge (STT host bridge) is unaffected.
+    `~wifi tls` itself still succeeds while idle.
 - Bench serial helpers: `~wifi` / `~wifi stat` (state + config), `~wifi off`,
   `~wifi join`, `~wifi clear`, `~wifi save <ssid> <pass>` (NVS + connect),
   `~wifi <ssid> <pass>` (RAM only), `~wifi tcp <ip> <port>`,
@@ -661,7 +677,8 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   overlay, auth failure, Info query feedback, Agent config required-field
   errors, and the Agent error path.
 - 2026-12-28: differential frame refresh (no more full-screen repaint every
-  120 ms) — every frame is rendered into the persistent 8-bit RGB332 back
+  120 ms; superseded 2026-12-29 by the 4bpp palette canvas below, which drops
+  the 32.4 kB shadow buffer) — every frame is rendered into the persistent 8-bit RGB332 back
   buffer (`gShotCanvas`, 32.4 kB) and diffed against a 32.4 kB shadow copy of
   the last frame sent to the panel (`gShadow`, static BSS, no heap cost).
   Only dirty 8x8 tiles are pushed: dirty tiles per tile row are merged into one
@@ -1008,24 +1025,63 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
 - Voice STT: mic capture, serial streaming, transcript → plan and real
   SiliconFlow SenseVoiceSmall transcription are verified on device (bench
   `stt_live`); STT URL / model / key are configured on the Cardputer
-  (`Agent -> LLM config`). Since 2026-12-28 voice also streams directly over
-  WiFi HTTPS (fixed-length multipart WAV, zero-padded to 12 s) and is verified
-  end-to-end on device (transcript → auto-plan). One SiliconFlow key was
+  (`Agent -> LLM config`). Since 2026-12-28 voice can also stream directly over
+  WiFi HTTPS (fixed-length multipart WAV, zero-padded to 12 s), verified
+  end-to-end on the direct-draw coexistence build. **Caveat (2026-12-29, 4bpp
+  palette build):** with BLE links connected the remaining heap is no longer
+  enough for a second TLS session during recording (`mbedtls_ssl_set_hostname`
+  fails with `PSA_ERROR_INSUFFICIENT_MEMORY`, `[voice] wifi stt begin failed:
+  TLS connect failed`); use the USB bridge for STT on this build. One
+  SiliconFlow key was
   invalidated by the provider mid-test (`Token is invalid`) — if STT fails
   with HTTP 401, refresh the key in `STT Key`. A physical finger test of the
   mic while speaking directly into the Cardputer (instead of playing speech
   through the host speakers) is still worth doing.
-- Partition: 7 MB `factory` layout, image uses 1,860,368 B of 7,340,032 B
-  (~25.3%) for the standalone install; with the custom M5Launcher
-  (`../launcher/`) KeyCmd uses 1,860,368 B of the 1,900,544 B `keycmd`
-  (`app/ota_0`) slot at `0x420000` (2.2% free), while Launcher occupies the
-  4 MB `app0` partition. The stock 1.25 MB M5Launcher app slot is still too
+- Partition: 7 MB `factory` layout; final build image 1,860,304 B (sha256
+  `276d0c9e…f367148`), 25.3% of the 7,340,032 B `factory` partition for the
+  standalone install; with the custom M5Launcher (`../launcher/`) / official
+  M5Launcher 3.1.0 `keycmd` slot (`0x170000`, 1,900,544 B) it uses 1,860,304 B
+  (2.1% free, 40,240 B). The stock 1.25 MB M5Launcher app slot is still too
   small.
-- Terminal: 16 colours only (256/truecolour approximated), 128-line
-  scrollback, 40×15 cells, no underline/blink attributes.
+- Terminal: 16 colours only (256/truecolour approximated), 64-line
+  scrollback (`SB_LINES`, cut from 128 to save 5,120 B of BSS for the back
+  buffer), 40×15 cells, no underline/blink attributes.
 - SSH form, LLM/STT config and WiFi credentials are persisted in plain-text
   NVS; public-key auth disabled (password only); tunnel TX does not wait for
   ACK windows; WiFi HTTPS uses `setInsecure()` (no certificate verification);
   LLM replies over WiFi are not streamed (complete JSON only, streaming exists
   on the USB bridge path); the local rule planner remains only as an error
   fallback.
+- 2026-12-29: **flicker regression fixed — static 4bpp palette back buffer.**
+  The BLE+WiFi coexistence build had switched to `KEYCMD_NO_BACKBUF=1`
+  (direct draw to `M5Cardputer.Display`), which repaints the whole panel every
+  frame and makes the M5Stack screen flicker continuously (the same symptom
+  the 2026-12-28 differential refresh fixed). An 8bpp RGB332 back buffer
+  (32.4 kB) restored the fix but broke HTTPS: with NimBLE + WiFi + Agent tab
+  the heap only had a 31.7 kB largest block, so mbedTLS could not allocate its
+  two 16,384 B TLS buffers (`ssl_client.cpp start_ssl_client (-141)` =
+  `MBEDTLS_ERR_SSL_ALLOC_FAILED` at `mbedtls_ssl_setup`).
+  Final design: 16-colour hardware palette (`kFbPalette`, real RGB565 values)
+  + static 4bpp canvas `gFrameBuf[240*135/2]` (16,200 B BSS, 120 B/row,
+  high nibble = even x) bound with `setBuffer()`, `createPalette()`,
+  `gGfx = &gShotCanvas`; layout colours `C_*` are now palette indices
+  (`C_TABOFF=9`, `C_TABON=10`); terminal ANSI colours map through
+  `ANSI_TO_PAL[16]` (reference RGB565 `PAL[16]` kept only for nearest-colour
+  matching); `SB_LINES` 128→64; `dumpFrame()`/`~shot` expand the 4bpp
+  nibbles back to RGB332, so the bench PNG path is unchanged. Change detection
+  keeps the FNV-1a per-8x8-tile digest table (`gTileDigest`, 2,040 B) instead
+  of a shadow frame; `presentFrame()` logic is unchanged (>=55% dirty tiles →
+  one full `pushSprite`, else per-row dirty runs with clip rects, 0 traffic
+  when idle; the recording fast path keeps its partial redraw). Palette→RGB565
+  push conversion was verified on device by pushing the canvas into a 16-bit
+  sprite and comparing `readPixelValue` against `kFbPalette` (`bad=0`).
+  Build: RAM 102,156 B / 31.2%, Flash 1,818,731 B / 21.7%, `firmware.bin`
+  1,860,304 B sha256 `276d0c9e9be092193388243df55dfedd3a1e8cd2f45a1c4d1d971d55ff367148`,
+  `firmware.factory.bin` 1,925,840 B sha256 `d11d3c42…ae22e2f`. Boot log:
+  `[fb] back buffer 4bit 16200 bytes static, palette ok=1, tile digests 2040 bytes`.
+  Verified on device: idle `push=0/0`, tab switch `push=32400/1`, BLE
+  `[km] ready`, WiFi `got_ip <bench-ip>`, `~wifi tls api.siliconflow.cn
+  443 ok=1 ms=662 heap=33220 max=14324` with HTTP response read, all five tabs
+  screenshotted and visually correct (palette colours, selection bar, active
+  tab, terminal text). Known limitation: WiFi STT voice is memory-marginal on
+  this build (see P2 note above); USB bridge STT is unaffected.

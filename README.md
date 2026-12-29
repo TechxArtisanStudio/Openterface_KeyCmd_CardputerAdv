@@ -15,7 +15,7 @@ UI.
 - **Macro engine** — built-in macros plus `/macros/*.txt` from microSD.
 - **Info tab** — link/RSSI/USB/battery/firmware, bond count, ECM IP/link.
 - **SSH terminal** — libssh2 1.11.1 on mbedTLS over the KeyMod BLE-Eth tunnel
-  (password auth, VT100/ANSI terminal, 128-line scrollback, Opt scroll/remote
+  (password auth, VT100/ANSI terminal, 64-line scrollback, Opt scroll/remote
   mode).
 - **Agent (LLM planner)** — asks an OpenAI-compatible chat model for a JSON
   plan (`{"title":"…","steps":[…]}`, steps: HID type / macro / SSH command /
@@ -28,14 +28,18 @@ UI.
   to NVS (`kmcomp/wifiSsid`, `kmcomp/wifiPass`), applied immediately and
   auto-connected on every boot (status line shows IP / RSSI). An empty SSID
   disables WiFi and keeps the USB bridge path. The 7 MB factory partition +
-  direct-draw UI leave enough heap for BLE + WiFi + one TLS session at once.
+  the 4bpp palette back buffer (partial tile refresh, no full-screen repaint
+  flicker) leave enough heap for BLE + WiFi + one TLS session at once.
 - **Voice input (STT)** — on the Agent Input screen pick `Voice input (mic)`
   (or press `m`): the Cardputer-Adv microphone records 16 kHz mono PCM. With
   WiFi connected it is uploaded straight from the device to the
   OpenAI-compatible `/audio/transcriptions` endpoint over HTTPS as a multipart
   WAV (fixed `Content-Length`, short clips zero-padded to the 12 s max because
   some gateways reject chunked uploads); without WiFi it streams to the host
-  bridge as `<<STTAUD` blocks. The transcript fills the Agent Task and starts
+  bridge as `<<STTAUD` blocks. On the current coexistence build the WiFi STT
+  TLS handshake is memory-marginal (free heap ~64 KB while recording with BLE
+  links up) and can fail with `TLS connect failed`; the host bridge path is
+  unaffected. The transcript fills the Agent Task and starts
   planning. `Enter` stops recording (12 s auto-stop), `Fn+\`` (Esc) cancels;
   in mock mode a local mock transcript is used without any network.
   `Agent -> LLM config` has native **STT URL / STT Model / STT Key** fields

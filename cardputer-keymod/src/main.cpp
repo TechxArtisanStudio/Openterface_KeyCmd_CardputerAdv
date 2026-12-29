@@ -22,25 +22,64 @@
 #include "wifi.h"
 
 
-static LovyanGFX *gGfx = &M5Cardputer.Display;
+// ---------------------------------------------------------------------------
+// Back buffer: static 240x135 4bpp palette sprite + per-tile digests
+// ---------------------------------------------------------------------------
+// Every frame is rendered into a static 4bpp back buffer (16 colours, 16,200
+// bytes of DRAM, see kFbPalette) and presentFrame() then pushes only the 8x8
+// tiles that changed, so the panel never flickers from full-screen repaints
+// and idle screens cause zero panel traffic.
+//
+// Why 4bpp and not 8bpp (RGB332, 32,400 bytes)? NimBLE + WiFi + one mbedTLS
+// session already need almost all of the ~300 kB internal RAM. mbedtls_ssl_setup
+// allocates two 16.4 kB TLS in/out buffers; with an 8bpp buffer the heap splits
+// into blocks that are all smaller than 16.4 kB, so every HTTPS request fails
+// with MBEDTLS_ERR_SSL_ALLOC_FAILED (-0x80 / -141). Halving the back buffer
+// (plus a shorter terminal scrollback) leaves a free block big enough for the
+// second TLS buffer again. Do NOT go back to direct draw to save RAM: that
+// repaints the whole screen every frame and makes the display flicker.
+//
+// kFbPalette is the hardware palette (real RGB565 values); the C_* colour
+// constants below are palette indices, not RGB565, and the terminal maps its
+// 16 ANSI colours onto the same palette (see term.cpp).
+static LovyanGFX *gGfx = &M5Cardputer.Display;  // switched to gShotCanvas in setup()
 #define D (*gGfx)
-// Persistent 8-bit RGB332 back buffer (allocated in setup() before BLE/SSH
-// fragment the heap, so it also works while a live SSH session holds ~85 kB).
-// Every frame is rendered here first and then only the tiles that changed are
-// pushed to the panel (see presentFrame), so the screen never flickers from a
-// full-screen repaint and idle screens cause zero panel traffic.
-#ifdef KEYCMD_NO_BACKBUF
-// SPIKE: no back buffer / shadow copy -> +64.8 kB of heap/static for BLE+WiFi.
+
+static const int FB_W = 240, FB_H = 135, FB_TILE = 8;
+static const int FB_COLS = (FB_W + FB_TILE - 1) / FB_TILE;
+static const int FB_ROWS = (FB_H + FB_TILE - 1) / FB_TILE;
+static const int FB_TILES = FB_COLS * FB_ROWS;
+static const int FB_STRIDE = FB_W / 2;  // bytes per row in the 4bpp buffer
+
 static M5Canvas gShotCanvas;
-static uint8_t gShadow[1];
-static bool gShadowValid = false;
-#else
-static M5Canvas gShotCanvas;
-// Shadow copy of the last frame actually sent to the panel (RGB332, 32.4 kB).
-// Static/hardcoded like the canvas: no heap cost, no fragmentation risk.
-static uint8_t gShadow[240 * 135];
-static bool gShadowValid = false;
-#endif
+static const uint16_t kFbPalette[16] = {
+    0x0861,  // 0  C_BG      background
+    0x2124,  // 1  C_BAR     bars
+    0x0329,  // 2  C_SELBG   selected row
+    0xFFFF,  // 3  C_TXT     primary text
+    0x8C71,  // 4  C_DIM     secondary text / bright black
+    0x07FF,  // 5  C_CYAN    accent / bright cyan
+    0x07E0,  // 6  C_GRN     ok / terminal green
+    0xFD60,  // 7  C_AMBER   warning / terminal yellow
+    0xF800,  // 8  C_RED     error / terminal red
+    0x4208,  // 9  C_TABOFF  inactive tab label
+    0x0295,  // 10 C_TABON   active tab background
+    0x2BFB,  // 11 terminal blue          rgb565(47,126,222)
+    0xB9F7,  // 12 terminal magenta       rgb565(188,63,188)
+    0x54FE,  // 13 terminal bright blue   rgb565(86,156,240)
+    0xD39A,  // 14 terminal bright magenta rgb565(214,112,214)
+    0x1559,  // 15 terminal cyan          rgb565(17,168,205)
+};
+
+// 4bpp back buffer: 240 px -> 120 bytes per row, 16,200 bytes total, static
+// DRAM (no heap). Row-major, high nibble = even x.
+static uint8_t gFrameBuf[FB_W * FB_H / 2];
+// One 32-bit digest per 8x8 tile of the last frame pushed to the panel: all
+// presentFrame needs to decide whether a tile changed (2,040 bytes).
+static uint32_t gTileDigest[FB_TILES];
+static bool gDigestValid = false;
+// Palette expanded to the 8-bit RGB332 format of the `~shot` framebuffer dump.
+static uint8_t gPalRgb332[16];
 // Present stats for the heartbeat line (last frame).
 static uint32_t gPushPixels = 0;  // pixels transferred by the last frame (0 = skipped)
 static uint16_t gPushRects = 0;   // regions transferred by the last frame
@@ -48,16 +87,18 @@ static uint32_t gPushFrames = 0;  // frames that actually touched the panel
 static uint32_t gPushTotPx = 0;   // cumulative pixels transferred (heartbeat diag)
 static uint32_t gPushTotFrames = 0;  // cumulative pushed frames
 
-// --- palette (RGB565) ---
-static const uint16_t C_BG = 0x0861;
-static const uint16_t C_BAR = 0x2124;
-static const uint16_t C_SELBG = 0x0329;
-static const uint16_t C_TXT = 0xFFFF;
-static const uint16_t C_DIM = 0x8C71;
-static const uint16_t C_CYAN = 0x07FF;
-static const uint16_t C_GRN = 0x07E0;
-static const uint16_t C_AMBER = 0xFD60;
-static const uint16_t C_RED = 0xF800;
+// --- UI colours: indices into kFbPalette (NOT RGB565 values) ---
+static const uint16_t C_BG = 0;
+static const uint16_t C_BAR = 1;
+static const uint16_t C_SELBG = 2;
+static const uint16_t C_TXT = 3;
+static const uint16_t C_DIM = 4;
+static const uint16_t C_CYAN = 5;
+static const uint16_t C_GRN = 6;
+static const uint16_t C_AMBER = 7;
+static const uint16_t C_RED = 8;
+static const uint16_t C_TABOFF = 9;
+static const uint16_t C_TABON = 10;
 
 // HID modifier bits
 static const uint8_t MOD_CTRL = 0x01, MOD_SHIFT = 0x02, MOD_ALT = 0x04, MOD_GUI = 0x08;
@@ -445,8 +486,8 @@ static void drawTabBar() {
   D.fillRect(0, 15, 240, 18, C_TXT);
   for (int i = 0; i < 5; i++) {
     bool act = ((int)tab == i);
-    uint16_t fg = act ? C_TXT : 0x4208;
-    uint16_t bg = act ? 0x0295 : C_TXT;
+    uint16_t fg = act ? C_TXT : C_TABOFF;
+    uint16_t bg = act ? C_TABON : C_TXT;
     if (act) D.fillRect(xs[i], 15, ws[i], 18, bg);
     put(xs[i] + 3, 20, labels[i], fg, bg);
   }
@@ -1372,44 +1413,44 @@ static void drawContent() {
   D.endWrite();
 }
 
-// Render into the back buffer. If the sprite allocation ever failed, fall back
-// to the old behaviour (draw straight to the panel).
-static void renderFrame() {
-  if (!gShotCanvas.getBuffer()) {
-    gGfx = &M5Cardputer.Display;
-    drawContent();
-    return;
-  }
-  gGfx = &gShotCanvas;
-  drawContent();
-  gGfx = &M5Cardputer.Display;
-}
+// Render the current screen into the back buffer (no panel I/O here).
+static void renderFrame() { drawContent(); }
 
 // Push only the parts of the frame that changed since the last present.
 // Tiles are 8x8 px (30x17 grid); dirty tiles on a tile row are merged into one
 // horizontal region. A small update (cursor blink, one typed character, the
 // status bar) touches a few tiles; if nothing changed the panel is left alone;
 // a large change (tab switch) falls back to a single full-frame push.
+// FNV-1a digest of one tile in the packed 4bpp frame (bytesPerRow bytes of
+// the tile per screen row, FB_STRIDE bytes per screen row).
+static uint32_t tileDigest(const uint8_t *p, int bytesPerRow, int h) {
+  uint32_t hash = 2166136261u;
+  for (int y = 0; y < h; y++) {
+    const uint8_t *row = p + y * FB_STRIDE;
+    for (int x = 0; x < bytesPerRow; x++) {
+      hash ^= row[x];
+      hash *= 16777619u;
+    }
+  }
+  return hash;
+}
+
 static void presentFrame() {
   const uint8_t *cur = (const uint8_t *)gShotCanvas.getBuffer();
   if (!cur) return;
-  const int W = 240, H = 135, TS = 8, COLS = (W + TS - 1) / TS, ROWS = (H + TS - 1) / TS;
-  static uint8_t dirty[ROWS][COLS];
+  const int W = FB_W, H = FB_H, TS = FB_TILE, COLS = FB_COLS, ROWS = FB_ROWS;
+  static uint32_t digest[FB_TILES];
+  static uint8_t dirty[FB_ROWS][FB_COLS];
   int dirtyTiles = 0;
-  if (!gShadowValid) {
-    memset(dirty, 1, sizeof(dirty));
-    dirtyTiles = ROWS * COLS;
-  } else {
-    for (int ty = 0; ty < ROWS; ty++) {
-      int y0 = ty * TS, y1 = (y0 + TS < H) ? y0 + TS : H;
-      for (int tx = 0; tx < COLS; tx++) {
-        int x0 = tx * TS, x1 = (x0 + TS < W) ? x0 + TS : W;
-        bool d = false;
-        for (int y = y0; y < y1 && !d; y++)
-          if (memcmp(cur + y * W + x0, gShadow + y * W + x0, x1 - x0) != 0) d = true;
-        dirty[ty][tx] = d;
-        dirtyTiles += d;
-      }
+  for (int ty = 0; ty < ROWS; ty++) {
+    int y0 = ty * TS, y1 = (y0 + TS < H) ? y0 + TS : H;
+    for (int tx = 0; tx < COLS; tx++) {
+      int x0 = tx * TS, x1 = (x0 + TS < W) ? x0 + TS : W;
+      uint32_t dg = tileDigest(cur + y0 * FB_STRIDE + (x0 >> 1), (x1 - x0) >> 1, y1 - y0);
+      digest[ty * COLS + tx] = dg;
+      bool d = !gDigestValid || dg != gTileDigest[ty * COLS + tx];
+      dirty[ty][tx] = d;
+      dirtyTiles += d;
     }
   }
   gPushPixels = 0;
@@ -1417,10 +1458,9 @@ static void presentFrame() {
   if (dirtyTiles == 0) return;  // nothing changed: do not touch the panel
   auto &disp = M5Cardputer.Display;
   disp.startWrite();
-  if (!gShadowValid || dirtyTiles * 100 >= ROWS * COLS * 55) {
+  if (!gDigestValid || dirtyTiles * 100 >= ROWS * COLS * 55) {
     // first frame or a large change (tab switch): one full-frame push
     gShotCanvas.pushSprite(&disp, 0, 0);
-    memcpy(gShadow, cur, W * H);
     gPushPixels = W * H;
     gPushRects = 1;
   } else {
@@ -1437,7 +1477,6 @@ static void presentFrame() {
           disp.setClipRect(rx, y0, rw, rh);
           gShotCanvas.pushSprite(&disp, 0, 0);  // clipped to the dirty region
           disp.clearClipRect();
-          for (int y = y0; y < y1; y++) memcpy(gShadow + y * W + rx, cur + y * W + rx, rw);
           gPushPixels += (uint32_t)rw * rh;
           gPushRects++;
           runStart = -1;
@@ -1446,7 +1485,8 @@ static void presentFrame() {
     }
   }
   disp.endWrite();
-  gShadowValid = true;
+  memcpy(gTileDigest, digest, sizeof(gTileDigest));
+  gDigestValid = true;
   gPushFrames++;
   gPushTotPx += gPushPixels;
   gPushTotFrames++;
@@ -1474,8 +1514,14 @@ static void drawRecordingDynamic() {
 }
 
 static void draw() {
-  if (agentPhase == AgentPhase::Recording && recUiPainted && !gShotCanvas.getBuffer()) {
+  if (agentPhase == AgentPhase::Recording && recUiPainted) {
+    // Only the live parts (time, level meter, byte counter) are redrawn into
+    // the back buffer; presentFrame then pushes just those tiles. A full
+    // render takes tens of ms and would stall the mic capture task.
+    D.startWrite();
     drawRecordingDynamic();
+    D.endWrite();
+    presentFrame();
     return;
   }
   renderFrame();
@@ -3108,45 +3154,23 @@ static void vkPress(const String &specIn) {
 }
 
 static void dumpFrame() {
-#ifdef KEYCMD_NO_BACKBUF
-  // Direct-draw build: render one frame into a temporary 8-bit canvas so bench
-  // screenshots still work (allocated on demand, freed right after the dump).
-  M5Canvas *tmp = new M5Canvas(&M5Cardputer.Display);
-  if (!tmp) {
-    Serial.println("[fb] shot alloc failed");
-    return;
-  }
-  tmp->setColorDepth(8);
-  if (!tmp->createSprite(240, 135)) {
-    delete tmp;
-    Serial.println("[fb] shot sprite alloc failed");
-    return;
-  }
-  tmp->setTextWrap(false);
-  tmp->setTextSize(1);
-  LovyanGFX *save = gGfx;
-  gGfx = tmp;
-  drawContent();
-  gGfx = save;
-  Serial.printf("<<FBDUMP8 240 135 8\n");
-  Serial.write((const uint8_t *)tmp->getBuffer(), 240 * 135);
-  Serial.print("\n<<FBEND\n");
-  delete tmp;
-  dirtyAt = millis();
-  return;
-#else
   // The back buffer already holds (and diffs) the live frame; render once more
-  // so the dump is current, then stream the 8-bit RGB332 canvas over serial.
-  if (!gShotCanvas.getBuffer()) {
-    Serial.println("[fb] sprite alloc failed");
-    return;
-  }
+  // so the dump is current, then stream it as 8-bit RGB332 (the format the
+  // bench tool decodes): each 4bpp pixel goes through the palette.
   draw();
   Serial.printf("<<FBDUMP8 240 135 8\n");
-  Serial.write((const uint8_t *)gShotCanvas.getBuffer(), 240 * 135);
+  uint8_t row[FB_W];
+  for (int y = 0; y < FB_H; y++) {
+    const uint8_t *src = gFrameBuf + y * FB_STRIDE;
+    for (int x = 0; x < FB_W; x += 2) {
+      uint8_t b = src[x >> 1];
+      row[x] = gPalRgb332[(b >> 4) & 0x0F];
+      row[x + 1] = gPalRgb332[b & 0x0F];
+    }
+    Serial.write(row, FB_W);
+  }
   Serial.print("\n<<FBEND\n");
   dirtyAt = millis();
-#endif
 }
 
 static void handleKeys() {
@@ -3870,20 +3894,24 @@ void setup() {
   D.setTextWrap(false);
   Serial.printf("[fb] display %dx%d rot=%u\n", (int)D.width(), (int)D.height(), (unsigned)D.getRotation());
   M5Cardputer.Display.setBrightness(70);
-  D.fillScreen(C_BG);
+  M5Cardputer.Display.fillScreen(kFbPalette[0]);  // panel takes real RGB565, not palette indices
   wifiMemLog("after-m5");
-#ifdef KEYCMD_NO_BACKBUF
-  Serial.println("[fb] back buffer disabled (direct draw)");
-#else
-  gShotCanvas.setColorDepth(8);
-  if (gShotCanvas.createSprite(240, 135)) {
-    gShotCanvas.setTextWrap(false);
-    gShotCanvas.setTextSize(1);
-    Serial.printf("[fb] back buffer 8bit %u bytes, shadow %u bytes\n", (unsigned)(240 * 135),
-                  (unsigned)sizeof(gShadow));
-  } else
-    Serial.println("[fb] back buffer alloc failed (direct draw fallback)");
-#endif
+  // 4bpp palette sprite on static DRAM: setColorDepth(4) selects palette_4bit,
+  // setBuffer() binds gFrameBuf (bpp=0 keeps the depth), createPalette() fills
+  // the 16 hardware colours. Then point the drawing helpers at the canvas.
+  gShotCanvas.setColorDepth((uint8_t)4);
+  gShotCanvas.setBuffer(gFrameBuf, 240, 135);
+  bool palOk = gShotCanvas.createPalette(kFbPalette, 16);
+  gShotCanvas.setRotation(0);
+  gShotCanvas.setTextWrap(false);
+  gShotCanvas.setTextSize(1);
+  gGfx = &gShotCanvas;
+  for (int i = 0; i < 16; i++) {
+    uint16_t c = kFbPalette[i];
+    gPalRgb332[i] = (uint8_t)((((c >> 13) & 0x07) << 5) | (((c >> 8) & 0x07) << 2) | ((c >> 3) & 0x03));
+  }
+  Serial.printf("[fb] back buffer 4bit %u bytes static, palette ok=%d, tile digests %u bytes\n",
+                (unsigned)sizeof(gFrameBuf), palOk ? 1 : 0, (unsigned)sizeof(gTileDigest));
 
   KM.onReady = []() {
     wifiMemLog("ble-ready");
