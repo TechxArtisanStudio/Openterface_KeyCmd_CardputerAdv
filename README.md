@@ -128,6 +128,14 @@ project builds without fetching from upstream registries; the platform copy in
   endpoint must serve an audio model.
 - **Bench harness** (serial console + key injection + screenshots + LLM stub):
   `python3 tools/cardputer_bench.py ...`
+- **BLE + WiFi regression** (one-shot, read-only):
+  `.venv/bin/python tools/keycmd_regress.py` — resets the device, checks boot
+  (4bpp back buffer, SD mount, BLE ready/MTU/bonding, WiFi got_ip, heap),
+  probes `~mem` / `~wifi stat` / BLE-Eth `I` / `K` / `S` / inert HID tap, then
+  runs 3 `~wifi tls` rounds and verifies heap is flat across rounds, audits
+  heartbeats for `txerr=0`, scans for panic strings. Options: `--tls-rounds N`,
+  `--tls-host/--tls-port`, `--no-reset` (probe the running device only),
+  `--no-hid`; exits 0 on pass, raw log at `/tmp/keycmd_regress.log`.
 - **Local test SSH server** (paramiko fake shell): `python3 tools/ssh_test_server.py [bind] [port] [user] [pass]`
 - **TCP relay**: `python3 tools/tcp_relay.py <listen_port> <target_host> <target_port>`
 
