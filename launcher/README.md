@@ -39,7 +39,7 @@ Observed results:
 | KeyCmd boot | `[km] ready rssi=-58 mtu=247`, `bonding done ok=1` (no re-pair), WiFi `got_ip <bench-ip> rssi=-32`, heap ~88 KB, `frames` increasing with `txerr=0` |
 | Upgrade (`--mode overwrite`) | same single slot reused at `0x170000` (no duplicate partition), content matches `keycmd-app.bin` again, KeyCmd reboots with bond + WiFi intact |
 | Serial upload speed | default `--pace-ms 40` took 57.5 s on official 3.1.0 with no watchdog reset |
-| Host-side gotcha | first chunk must wait until the slot erase finishes: `--start-delay-ms 3000` (now the default). 1.5 s was too short → device replied `ERR Stream read timeout` and dropped the chunk. |
+| Host-side gotcha | wait `--start-delay-ms 3000` (now the default) after `READY` before the first chunk: with 0 ms or 1.5 s the device replied `ERR Stream read timeout` and dropped data; 3.0 s works reliably. |
 
 Notes:
 - Use `keycmd-app.bin` (app-only). Do **not** install `dist/keycmd.bin` (the

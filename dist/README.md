@@ -68,9 +68,9 @@ settings are entered on the device and stored in NVS.
 
 The official Launcher creates `keycmd` (`app/ota_0`) at `0x170000`, size
 `0x1D0000` (1,856 KB aligned), leaving `0x340000..0x800000` = 4.75 MB free for
-other apps. `lc_upload.py` waits 3 s after `READY` before streaming: the
-Launcher erases the target slot first and drops bytes that arrive during the
-erase (first chunk otherwise lost → `ERR Stream read timeout`).
+other apps. `lc_upload.py` pauses 3 s after `READY` before streaming: on
+official 3.1.0 a first chunk sent immediately (or after 1.5 s) was lost and the
+device replied `ERR Stream read timeout`; 3 s works reliably.
 
 The optional custom 4 MB-slot hybrid from `../launcher/`
 (`m5launcher-cardputer-4mb.bin`) is only needed for self-built Launcher
@@ -524,11 +524,10 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   the single `keycmd` slot at `0x170000` (no duplicate), content matches again,
   KeyCmd rebooted with bond (`bonding done ok=1`) + WiFi `got_ip` intact.
 - Host fix: `lc_upload.py` now waits `--start-delay-ms 3000` after `READY`
-  before sending the first chunk. Without it the Launcher's slot erase drops
-  the first 2048-byte chunk → `ERR Stream read timeout` (seen with 0 ms and
-  1.5 s waits; 3.0 s works). Official 3.1.0 handled the 57.5 s upload without a
-  watchdog reset (unlike the locally built Launcher, where patch 0002 is
-  still needed).
+  before sending the first chunk. With 0 ms or 1.5 s the upload failed with
+  `ERR Stream read timeout` (first chunk lost); 3.0 s works reliably.
+  Official 3.1.0 handled the 57.5 s upload without a watchdog reset (unlike
+  the locally built Launcher, where patch 0002 is still needed).
 - Not exercised: Launcher WUI and SD-card install (no SD card inserted; mount
   reported `Failed to mount SDCARD`), and app switching through the on-screen
   menu (needs a physical power-on reset to reach the bootscreen).

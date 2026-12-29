@@ -170,7 +170,7 @@ python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode fir
 - **必须用 app-only 的 `dist/keycmd-app.bin`（1,860,368 字节，和 `firmware.bin` 相同）**；不要用 `dist/keycmd.bin`（7 MB factory 合并镜像带自己的 bootloader 和分区表，是方式 B 专用）。
 - 串口不是默认的 `/dev/cu.usbmodem21101` 时，在命令末尾加 `--port <PORT>`（Windows 写 `--port COMx`）。
 - **时机很重要**：脚本启动后会等待最多 6 秒的 `Press the button to enter the Launcher!` 启动画面。如果设备已经进入 KeyCmd 或已经过了 5 秒，脚本会打印 `bootscreen seen: False` 然后等不到回应。正确做法是：**先重新上电，屏幕一出现启动画面就立刻运行这条命令**；错过了就再重新上电一次。
-- 脚本会自动做这几件事：等启动画面 → 发送 `nav SelPress` 进入菜单（暂停 5 秒自动启动）→ 发 `flash firmware KeyCmd 1860368` → 收到 `READY` 后等 3 秒（让 Launcher 先擦好槽位）→ 按 2048 字节/块上传、每块等 `ACK` → 设备回 `OK flashed, rebooting` 并自动重启。官方 3.1.0 实测约 1 分钟（默认每块间隔 40 ms）。
+- 脚本会自动做这几件事：等启动画面 → 发送 `nav SelPress` 进入菜单（暂停 5 秒自动启动）→ 发 `flash firmware KeyCmd 1860368` → 收到 `READY` 后等 3 秒（实测立刻发或只等 1.5 秒都会丢数据、报 `ERR Stream read timeout`）→ 按 2048 字节/块上传、每块等 `ACK` → 设备回 `OK flashed, rebooting` 并自动重启。官方 3.1.0 实测约 1 分钟（默认每块间隔 40 ms）。
 - **另一种装法（不用串口脚本）**：在 Launcher 菜单里选 `WUI` 用浏览器上传，或把 `dist/keycmd-app.bin` 拷到 SD 卡从 Launcher 的 OTA / SD 菜单安装。两种方式选的文件都是同一个 `keycmd-app.bin`（本次未实测 WUI 和 SD 卡，无 SD 卡可插；原理相同）。
 - 上传前请关闭占用这个串口的其他程序（串口监视器、另一个脚本等），否则串口会打不开或收不到 `ACK`。
 
@@ -190,7 +190,7 @@ python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode ove
 
 > **方式 A 常见卡点**
 > - `bootscreen seen: False`：设备当时不在启动画面。重新拔插 USB-C，看到启动画面后立即运行脚本。
-> - `device: ERR Stream read timeout`：第一块数据在 Launcher 擦除槽位还没完成时就被发过去了，被丢掉。请用最新版 `launcher/tools/lc_upload.py`（收到 `READY` 后默认等 3 秒再发第一块）；如果仍出现，加 `--start-delay-ms 4000` 重试。
+> - `device: ERR Stream read timeout`：收到 `READY` 后第一块数据发得太早，被丢掉了（0 秒、1.5 秒都复现过）。请用最新版 `launcher/tools/lc_upload.py`（收到 `READY` 后默认等 3 秒再发第一块）；如果仍出现，加 `--start-delay-ms 4000` 重试。
 > - 一直等 `READY` 或 `ACK` 超时：串口被其他程序占用，或线材接触不良；关掉其他串口程序、换根数据线，重新上电再跑。
 > - 传到一半断了：重新上电再跑同一条命令即可；如果 `--mode firmware` 提示槽已存在或没有空间，就改用 `--mode overwrite`。
 > - 装完想确认槽位：在 Launcher 启动画面/菜单时执行 `python3 launcher/tools/lc_cmd.py "partitions"`，应看到图 2-7 中的 `keycmd ... offset=0x170000 size=0x1D0000 (1856Kb) <-- BOOT` 和 `<free> offset=0x340000 size=0x4C0000 (4864Kb)`。

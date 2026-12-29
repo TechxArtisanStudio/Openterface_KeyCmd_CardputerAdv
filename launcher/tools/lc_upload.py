@@ -38,9 +38,9 @@ def main():
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--pace-ms", type=int, default=40, help="delay after each ACK")
     ap.add_argument("--start-delay-ms", type=int, default=3000,
-                    help="delay after READY before the first chunk; the Launcher "
-                         "erases the target slot first and drops bytes that arrive "
-                         "while it is busy (observed on the official 3.1.0 build)")
+                    help="delay after READY before the first chunk; on official "
+                         "3.1.0 a chunk sent immediately (or after 1.5 s) was lost "
+                         "and the device replied 'ERR Stream read timeout'")
     ap.add_argument("--boot-log", default="/tmp/keycmd_boot_after_launcher.log")
     args = ap.parse_args()
 
