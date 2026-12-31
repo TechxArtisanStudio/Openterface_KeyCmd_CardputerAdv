@@ -45,6 +45,11 @@ the stock `keycmd` slot; see [`dist/README.md`](dist/README.md).
 KeyCmd is also in the Launcher online catalog (OTA menu → `KeyCmd`), so a
 device already running M5Launcher can install it without a cable.
 
+Both the browser flash and the M5Burner 3.0.0 desktop app were verified on
+hardware at `0x0` (the desktop app's legacy catalog does not list KeyCmd yet,
+so use the browser). A `0x0` write clears NVS: WiFi, LLM/STT and SSH
+credentials must be re-entered afterwards.
+
 ## Build
 
 Needs Python 3 and PlatformIO; libraries and the ESP32 platform are vendored,
