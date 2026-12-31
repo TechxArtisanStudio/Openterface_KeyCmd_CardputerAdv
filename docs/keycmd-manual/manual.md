@@ -1,5 +1,7 @@
 **KeyCmd** is a firmware app that runs on the **M5Stack Cardputer-Adv**: the Cardputer controls an **Openterface KeyMod** over Bluetooth (BLE) and turns into a pocket KVM console — keyboard and mouse pass straight through to the target host, and it also runs macros, opens an SSH terminal, connects to WiFi to call an LLM that plans and executes operations automatically, and supports voice input.
 
+*Languages: **English** | [中文](manual.zh.md)*
+
 ![KeyCmd main screen: HID passthrough](/media/2026/12/cardputer-keycmd-launcher.webp)
 
 *Figure 0: KeyCmd main screen (real device screenshot). The top is the status bar; the big `HID PASSTHROUGH` in the middle means keystrokes go straight to the target host.*
