@@ -2,6 +2,8 @@
 
 *Languages: **English** | [中文](README.zh.md)*
 
+![KeyCmd — a pocket KVM console for any target PC](docs/m5burner/cover-16x9.png)
+
 **KeyCmd** turns an **M5Stack Cardputer-Adv** (ESP32-S3) into a pocket KVM console
 for an **Openterface KeyMod**: the Cardputer talks Bluetooth LE to the KeyMod
 plugged into the target host, so the host only sees a plain USB keyboard and
@@ -10,8 +12,6 @@ mouse — no software, drivers or network on the target.
 > **Requires Openterface KeyMod hardware (Mini or Plus).** KeyCmd is only the
 > Cardputer side of the link; without a KeyMod it cannot type, move the mouse or
 > tunnel SSH. Product page: [openterface.com/keymod](https://openterface.com/keymod)
-
-![KeyCmd main screen: HID passthrough](docs/keycmd-manual/images/cardputer-keycmd-launcher.webp)
 
 **New here? Start with the user manual — every step has a figure:**
 [English](docs/keycmd-manual/manual.md) · [中文](docs/keycmd-manual/manual.zh.md)

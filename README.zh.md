@@ -2,11 +2,11 @@
 
 *语言：**中文** | [English](README.md)*
 
+![KeyCmd —— 面向任意目标 PC 的口袋 KVM 控制台](docs/m5burner/cover-16x9.png)
+
 **KeyCmd** 把 **M5Stack Cardputer-Adv**（ESP32-S3）变成 **Openterface KeyMod** 的口袋 KVM 控制台：Cardputer 通过低功耗蓝牙连接插在被控主机上的 KeyMod，被控主机只看到一套普通的 USB 键鼠——不需要安装软件、驱动，也不需要被控机联网。
 
 > **需要 Openterface KeyMod 硬件（Mini 或 Plus）。** KeyCmd 只负责 Cardputer 这一端；没有 KeyMod 就无法打字、移动鼠标或走 SSH。产品页：[openterface.com/keymod](https://openterface.com/keymod)
-
-![KeyCmd 主界面：HID 透传](docs/keycmd-manual/images/cardputer-keycmd-launcher.webp)
 
 **第一次用？请看用户手册——每一步都配了图：**
 [English](docs/keycmd-manual/manual.md) · [中文](docs/keycmd-manual/manual.zh.md)
