@@ -1,680 +1,921 @@
-**KeyCmd** 是跑在 **M5Stack Cardputer-Adv** 上的固件应用：Cardputer 通过蓝牙（BLE）控制 **Openterface KeyMod**，把 Cardputer 变成一台便携的 KVM 控制端——键盘鼠标直通被控主机，还能跑宏、开 SSH 终端、连 WiFi 调用大模型（LLM）自动规划并执行操作，支持语音输入。
+**KeyCmd** is a firmware app that runs on the **M5Stack Cardputer-Adv**: the Cardputer controls an **Openterface KeyMod** over Bluetooth (BLE) and turns into a pocket KVM console — keyboard and mouse pass straight through to the target host, and it also runs macros, opens an SSH terminal, connects to WiFi to call an LLM that plans and executes operations automatically, and supports voice input.
 
-![KeyCmd 主界面：HID 透传](/media/2026/12/cardputer-keycmd-launcher.webp)
+![KeyCmd main screen: HID passthrough](/media/2026/12/cardputer-keycmd-launcher.webp)
 
-*图 0：KeyCmd 主界面（实机截屏）。顶部是状态栏，中间大字 HID PASSTHROUGH 表示按键会直接发给被控主机。*
+*Figure 0: KeyCmd main screen (real device screenshot). The top is the status bar; the big `HID PASSTHROUGH` in the middle means keystrokes go straight to the target host.*
 
-本文按“从零到用起来”的顺序写：**先装固件（第 2 节，手把手）→ 连 KeyMod → 认识页面 → 打字和鼠标 → 宏 / 状态 / SSH / AI 与语音 → 升级与排查**。每一步都配了图：标着**实机截图**的是真机画面（截屏里个人 SSID、内网地址已打码），标着**示意图**的是按真机界面和串口输出重绘的流程图，方便对照。
+This manual is written in "from zero to productive" order: **install the firmware first (section 2, step by step) → connect the KeyMod → get to know the pages → two ways to type without the thumb keyboard (section 5: phone web keyboard / USB external keyboard) → typing and mouse → macros / status / SSH / AI and voice → upgrading and troubleshooting**. Every step has a figure: those marked **real screenshot** are actual device captures (personal SSIDs and LAN addresses are masked); those marked **diagram** are flow charts redrawn from the real device UI and serial output so you can follow along.
 
----
-
-## 1. 硬件准备
-
-### 1.1 三件硬件怎么连
-
-![整体连接：Cardputer-Adv、KeyMod 与被控主机](/media/2026/12/keycmd-manual-01-hardware.webp)
-
-*图 1-1：整体连接示意。Cardputer-Adv 通过 BLE 连 KeyMod；KeyMod 插在被控主机的 USB 口上，对主机来说它就是一副 USB 键鼠（也提供 BLE-Eth 隧道供 SSH 使用）。*
-
-| 设备 | 作用 | 说明 |
-| --- | --- | --- |
-| M5Stack Cardputer-Adv | 控制端 | ESP32-S3，带屏幕、键盘、陀螺仪、麦克风、microSD 卡槽；运行 KeyCmd 固件 |
-| Openterface KeyMod | 桥接器 | 插在被控主机 USB 口上；SSH 功能要求 KeyMod 固件支持 BLE-Eth 隧道（新版固件已支持） |
-| 被控主机 | 被控制的电脑 | Windows / Linux / macOS 都可以做键盘鼠标目标；SSH 目标需要开着 sshd |
-| 电脑（安装时用） | 烧录 / 可选的 USB 桥 | 一根 **USB-C 数据线**连到 Cardputer；安装固件和 USB 桥接 LLM/STT 时用 |
-
-**动手前对照一遍**：① Cardputer-Adv 有电、能开机；② KeyMod 能插到被控主机 USB 口上；③ 有一根能传数据的 USB-C 线；④ 电脑上装好 Python 3。
-
-### 1.2 按键名词：先认识这 8 个键
-
-![按键位置速查](/media/2026/12/keycmd-manual-02-keys.webp)
-
-*图 1-2：Cardputer-Adv 常用按键与 Fn 层方向键。组合键都是“先按住前面的修饰键，再按最后的键”。*
-
-- `Fn`：功能键。`Fn+Tab` 在 **菜单 ↔ HID 透传**之间切换；方向键在 Fn 层：`Fn+;` 左、`Fn+,` 下、`Fn+.` 右、`Fn+/` 上。
-- `Opt`：Option 键。SSH 终端里当滚动修饰键；鼠标层里相当于鼠标右键。
-- `Esc`：键盘最上排的反引号键（` 键），文中写作 `Fn+Esc` 时表示按住 Fn 再按它，用来取消 / 关闭 / 返回。
-- `Ctrl`：鼠标模式下 = 左键；`Fn+Ctrl` 按住 = 临时鼠标层。
-- `G0`：机身侧面的按键，用来开/关鼠标模式；快速双击让指针归中。
-- `Tab`、`Enter`、`Backspace`（键盘上标着 Del）：常规用法；编辑文本时 `Backspace` 删除字符。
-
-### 1.3 主界面与顶部状态栏
-
-![主界面与顶部状态栏标注](/media/2026/12/keycmd-manual-03-statusbar.webp)
-
-*图 1-3：主界面标注图（实机截屏）。编号 1-6 对应图中说明。*
-
-| 位置 | 显示 | 含义 |
-| --- | --- | --- |
-| ① 左上 | `KM -55dB` + 绿点 | KeyMod 连接状态与信号强度；未连上时显示 `Scanning`、`Connecting`、`Pairing` 等；绿点 = 链路就绪 |
-| ② 顶部 | `USB:ON  FW6` | KeyMod 上报的被控主机 USB 状态和 KeyMod 固件版本 |
-| ③ 右上 | `100%` | Cardputer 电量，低于 20% 会变红；旁边绿点表示连接就绪 |
-| ④ 中央 | `HID PASSTHROUGH` | 当前页面标题：HID 透传（按键会发给被控主机） |
-| ⑤ 标题下 | `TX idle` | 键盘发送状态（空闲 / 正在发送） |
-| ⑥ 底部 | 提示条 | 当前页面的快捷操作提示，例如 `Fn+Tab: menu` |
+> **2026-12-30 update**: two new ways to type without the thumb keyboard — no more poking the tiny keyboard one key at a time for WiFi passwords, API keys, SSH passwords or long tasks: the **phone web keyboard** (once the Cardputer is on WiFi, open the URL shown on its screen in a phone browser; included in the default firmware) and the **USB external keyboard** (plug the KeyMod back into the Cardputer through an OTG adapter so it acts as a USB keyboard; requires the `extkbd` firmware build). The menu also no longer requires a KeyMod link: `Fn+Tab` opens it even without one, so WiFi / LLM can be configured first. See section 5. **The SSH page also gained "profiles" that day**: up to 8 sets of host/port/user/password, each tagged with a target OS type (Linux / Windows / macOS / BSD / Other); see section 9.2. **v1.0.0 was released the same day**: the serial boot banner prints `[boot] KeyCmd v1.0.0 (default build)` (`extkbd build` for the extkbd image); the merged image for the M5Burner upload is `dist/KeyCmd-v1.0.0-factory.bin` (same as `dist/keycmd.bin`), and the M5Launcher image is `dist/KeyCmd-1.0.0.bin` (same as `dist/keycmd-app.bin`). **One more M5Launcher entry was added that day**: on the INFO page press `z` → `Enter`; after 2 s of deep sleep the device wakes straight into the M5Launcher bootscreen (press `Enter`/`G0` within its 5 s window to enter the Launcher menu, otherwise KeyCmd starts again); see section 8.1.
 
 ---
 
-## 2. 安装固件（手把手）
+## 1. Hardware preparation
 
-这一节每一步都给出**要输入的命令**、**应该看到的画面**和**失败时怎么办**。安装只做一次，之后升级见第 10 节。
+### 1.1 How the three pieces connect
 
-> **2026-12-29 更新（已实机验证）**：装 KeyCmd **不需要**再魔改 M5Launcher。官方 M5Launcher 3.1.0 的 `app0`（1.31 MB）只装 Launcher 自己，安装的 App 由 Launcher 在空闲区自动新建 OTA 槽；实测 KeyCmd 被装到 `0x170000`（1.86 MB），装完还剩 4.75 MB 可放其他 App，WiFi / LLM / SSH / 蓝牙配对全部保留。本文方式 A 已改写为官方 Launcher 路线；之前那套自编 4 MB 单槽混合镜像降为可选方案（见 2.2 末尾）。
+![Overall connection: Cardputer-Adv, KeyMod and the target host](/media/2026/12/keycmd-manual-01-hardware.webp)
 
-### 2.0 先选路线：带 M5Launcher 还是独立运行
+*Figure 1-1: overall connection. The Cardputer-Adv connects to the KeyMod over BLE; the KeyMod is plugged into the target host's USB port and looks like a USB keyboard and mouse to the host (it also provides the BLE-Eth tunnel used by SSH).*
 
-![两条安装路线对比](/media/2026/12/keycmd-manual-04-install-choose-official.webp)
-
-*图 2-1：两条安装路线。想保留 M5Launcher 菜单、和其他 Cardputer App 共存，选方式 A（官方 M5Launcher 3.1.0）；只跑 KeyCmd、图省事，选方式 B。*
-
-| | 方式 A：带 M5Launcher（推荐） | 方式 B：独立运行 |
+| Device | Role | Notes |
 | --- | --- | --- |
-| 适合谁 | 想从 Launcher 菜单启动 KeyCmd，或还要装别的 App | 这台机器只跑 KeyCmd |
-| 第一步烧什么 | 官方 `Launcher-m5stack-cardputer.bin`（3.1.0）到 `0x0` | `dist/keycmd.bin`（7 MB factory 合并镜像）到 `0x0` |
-| 第二步 | 用 `lc_upload.py` 把 `dist/keycmd-app.bin` 装进 Launcher 自动建的 `keycmd` 槽（`0x170000`）；也可以用 Launcher 的 WUI 网页或 SD 卡安装 | 没有第二步，重启即用 |
-| 开机行为 | 上电出现 Launcher 启动画面 5 秒：按键进菜单，不按自动进 KeyCmd | 上电直接进 KeyCmd |
-| 升级方式 | 重新上电后 `lc_upload.py --mode overwrite`（同一个槽原位替换） | 重新把合并镜像烧到 `0x0` |
-| 占用空间 | Launcher 1.31 MB + KeyCmd 槽 1.86 MB（对齐后 1.9 MB），剩余约 4.75 MB | 独占 7 MB `factory` 分区 |
+| M5Stack Cardputer-Adv | Controller | ESP32-S3 with screen, keyboard, gyroscope, microphone and microSD slot; runs the KeyCmd firmware |
+| Openterface KeyMod | Bridge | Plugs into the target host's USB port; SSH requires KeyMod firmware that supports the BLE-Eth tunnel (current firmware does) |
+| Target host | The controlled computer | Windows / Linux / macOS can all be the keyboard/mouse target; an SSH target needs sshd running |
+| Computer (for installation) | Flashing / optional USB bridge | One **USB-C data cable** to the Cardputer; used for installing the firmware and for the USB bridge to LLM/STT |
+| Phone (optional) | Web keyboard / KeyCmd phone app | On the same WiFi LAN as the Cardputer; just open the URL shown on the Cardputer screen in a browser (see 5.1). You can also run the KeyCmd app to talk to the KeyMod |
+| USB-C OTG adapter (optional) | USB external keyboard | C male → A female, to plug the KeyMod back into the Cardputer's USB-C port as a USB keyboard (see 5.2) |
 
-![两种分区布局对比](/media/2026/12/keycmd-manual-08-partitions-official.webp)
+**Checklist before you start**: ① the Cardputer-Adv is charged and boots; ② the KeyMod can be plugged into the target host's USB port; ③ you have a USB-C cable that carries data; ④ Python 3 is installed on the computer.
 
-*图 2-2：两种布局的闪存在 8 MB 内怎么分。两种布局的 `nvs` 都在 `0x9000`（20 KB），所以切换/升级只要不擦 NVS，WiFi、API Key、SSH 账号和配对信息都保留。*
+### 1.2 Key names: meet these 8 keys first
 
-> **两条路线的铁律**：方式 A 装好后，**不要**再把方式 B 的合并镜像写到 `0x0`——那会覆盖分区表，Launcher 和 KeyCmd 槽一起被清掉，要从方式 A 第一步重来；反过来，想把方式 B 换成方式 A，也需要先按 2.2 第 1 步重烧官方 Launcher。
+![Key positions quick reference](/media/2026/12/keycmd-manual-02-keys.webp)
 
-### 2.1 装前准备：接线、装工具、找串口
+*Figure 1-2: the commonly used Cardputer-Adv keys and the Fn-layer arrow keys. For any combo, hold the modifier(s) first, then press the final key.*
 
-![安装前准备：接线、工具与串口](/media/2026/12/keycmd-manual-05-install-prepare.webp)
+- `Fn`: function key. `Fn+Tab` toggles between **menu ↔ HID passthrough**; the arrow keys live on the Fn layer: `Fn+;` left, `Fn+,` down, `Fn+.` right, `Fn+/` up.
+- `Opt`: the Option key. Acts as the scroll modifier in the SSH terminal, and as the right mouse button in the mouse layer.
+- `Esc`: the backtick key (`` ` ``) in the top row of the keyboard; `Fn+Esc` in this manual means hold Fn and press it — used to cancel / close / go back.
+- `Ctrl`: left mouse button in mouse mode; holding `Fn+Ctrl` gives a temporary mouse layer.
+- `G0`: the button on the side of the case; toggles mouse mode on/off; a quick double-click centres the pointer.
+- `Tab`, `Enter`, `Backspace` (labelled Del on the keyboard): normal usage; `Backspace` deletes characters while editing text.
 
-*图 2-3：安装前准备。电脑装好 esptool 和 pyserial，USB-C 数据线连到 Cardputer，记下串口名。*
+### 1.3 Main screen and top status bar
 
-**第 1 步：接线。** 用 USB-C 数据线把 Cardputer-Adv 连到电脑（要能传数据，不是纯充电线）。此时 KeyMod 不用连，被控主机也不用连。
+![Main screen and top status bar annotations](/media/2026/12/keycmd-manual-03-statusbar.webp)
 
-**第 2 步：安装烧录/串口工具。** 在电脑终端执行：
+*Figure 1-3: annotated main screen (real device screenshot). Numbers 1–6 correspond to the descriptions.*
+
+| Position | Display | Meaning |
+| --- | --- | --- |
+| ① top left | `KM -55dB` + green dot | KeyMod connection state and signal strength; while not connected it shows `Scanning`, `Connecting`, `Pairing`, etc.; green dot = link ready |
+| ② top centre | `USB:ON  FW6` | USB state of the target host and KeyMod firmware version, as reported by the KeyMod |
+| ③ top right | `100%` | Cardputer battery level, turns red below 20%; the green dot next to it means the link is ready |
+| ④ centre | `HID PASSTHROUGH` | Current page title: HID passthrough (keys go to the target host) |
+| ⑤ below title | `TX idle` | Keyboard transmit state (idle / sending) |
+| ⑥ bottom | Hint bar | Shortcut hints for the current page, e.g. `Fn+Tab: menu` |
+
+---
+
+## 2. Installing the firmware (step by step)
+
+Every step in this section gives the **command to type**, the **screen you should see**, and **what to do if it fails**. You only install once; for later upgrades see section 11.
+
+> **2026-12-29 update (verified on hardware)**: installing KeyCmd **no longer needs** a custom-hacked M5Launcher. Official M5Launcher 3.1.0's `app0` (1.31 MB) holds only the Launcher itself; installed apps go into OTA slots the Launcher creates automatically in free space. Measured: KeyCmd was installed at `0x170000` (image was 1.86 MB then; the default build is 1.76 MB now), leaving 4 MB+ for other apps, with WiFi / LLM / SSH / BLE pairing all preserved. Route A below now uses the official Launcher; the earlier self-built 4 MB single-slot hybrid image is demoted to an optional variant (see the end of 2.2).
+
+### 2.0 Choose a route: with M5Launcher or standalone
+
+![Comparison of the two install routes](/media/2026/12/keycmd-manual-04-install-choose-official.webp)
+
+*Figure 2-1: the two install routes. To keep the M5Launcher menu and coexist with other Cardputer apps, pick route A (official M5Launcher 3.1.0); to run KeyCmd only and keep it simple, pick route B.*
+
+| | Route A: with M5Launcher (recommended) | Route B: standalone |
+| --- | --- | --- |
+| Who it is for | You want to start KeyCmd from the Launcher menu, or install other apps too | This device runs KeyCmd only |
+| First flash | Official `Launcher-m5stack-cardputer.bin` (3.1.0) at `0x0` | `dist/keycmd.bin` (7 MB factory merged image) at `0x0` |
+| Second step | Use `lc_upload.py` to install `dist/keycmd-app.bin` into the `keycmd` slot the Launcher creates automatically (`0x170000`); or install via the Launcher's WUI web page or SD card | No second step; reboot and go |
+| Boot behaviour | Bootscreen shows for 5 s after power-on: press a key for the menu, otherwise KeyCmd starts | KeyCmd starts straight after power-on |
+| Upgrading | Power-cycle, then `lc_upload.py --mode overwrite` (replaces the same slot in place) | Flash the merged image to `0x0` again |
+| Space used | Launcher 1.31 MB + KeyCmd slot about 1.73 MB (default build, 64 KB aligned: 0x1B0000; an old 0x1D0000 slot can also be overwritten in place), ~4.8 MB free | Takes the whole 7 MB `factory` partition |
+
+![Comparison of the two partition layouts](/media/2026/12/keycmd-manual-08-partitions-official.webp)
+
+*Figure 2-2: how flash is divided within 8 MB for both layouts. Both layouts keep `nvs` at `0x9000` (20 KB), so switching or upgrading without erasing NVS preserves WiFi, API keys, SSH accounts and pairing info.*
+
+> **Iron rule of the two routes**: once route A is installed, do **not** write the route B merged image to `0x0` — it overwrites the partition table and wipes both the Launcher and the KeyCmd slot; you would have to redo route A from step 1. Conversely, to go from route B to route A, reflash the official Launcher per 2.2 step 1 first.
+
+> **2026-12-30 update: both images now fit the official Launcher slot — pick the one you need**
+> - **Default build**: `keycmd.bin` (merged image 1,839,584 bytes, sha256 `3114422a…91130c`) / `keycmd-app.bin` (app 1,774,048 bytes, sha256 `1c593036…1b6aed`) — includes the phone web keyboard and SSH profiles, **without** the USB Host external keyboard (INFO page shows `ExtKbd n/a (extkbd build)`).
+> - **extkbd build**: `keycmd-extkbd.bin` (1,906,768 bytes, sha256 `f4a81814…56d69f`) / `keycmd-extkbd-app.bin` (app 1,841,232 bytes, sha256 `7f0ed186…120483`) — the default build plus the USB external keyboard, ~32 KB more static RAM.
+>
+> Both app images are smaller than the official Launcher's `keycmd` slot (`0x1D0000` = 1,900,544 bytes): 126,496 bytes spare for the default build, 59,312 bytes for the extkbd build. The size reduction comes only from build options (`-DCORE_DEBUG_LEVEL=0` drops low-level log strings, `-fno-exceptions` drops C++ exception unwinding tables); features, UI and KeyCmd's own serial logs are unchanged.
+>
+> Both builds include the phone web keyboard. If you only need the web keyboard, flash the default build as below; if you want the USB external keyboard, flash the extkbd build — route B flashes `dist/keycmd-extkbd.bin` directly, route A installs `dist/keycmd-extkbd-app.bin` into the Launcher slot (it fits the official slot now; no manual partition-table editing needed).
+
+### 2.1 Before installing: wiring, tools, serial port
+
+![Preparation: wiring, tools and the serial port](/media/2026/12/keycmd-manual-05-install-prepare.webp)
+
+*Figure 2-3: preparation. Install esptool and pyserial on the computer, connect the USB-C cable to the Cardputer, note the serial port name.*
+
+**Step 1: wiring.** Connect the Cardputer-Adv to the computer with a USB-C data cable (it must carry data, not a charge-only cable). The KeyMod and target host need not be connected yet.
+
+**Step 2: install the flashing/serial tools.** On the computer terminal run:
 
 ```sh
 python3 -m pip install esptool pyserial
 ```
 
-- 如果提示找不到 `python3`，把 `python3` 换成 `python` 或 `py`。
-- 工作区里已经有 `.venv` 的话，也可以直接用 `.venv/bin/python` 代替 `python3`。
-- 本文命令里的 `<PORT>` / `<串口>` 都要替换成你电脑上的真实串口名。
+- If `python3` is not found, replace it with `python` or `py`.
+- If the workspace already has a `.venv`, you can use `.venv/bin/python` instead of `python3`.
+- In every command below, `<PORT>` / `<serial port>` must be replaced with the real port name on your computer.
 
-**第 3 步：找到串口。**
+**Step 3: find the serial port.**
 
-- macOS：`ls /dev/cu.usbmodem*`，Cardputer 通常是 `/dev/cu.usbmodem21101` 这样的名字（注意不要选到电脑自带的蓝牙 modem）。
-- Linux：`ls /dev/ttyACM*`，通常是 `/dev/ttyACM0`。
-- Windows：打开“设备管理器”，看“端口 (COM 和 LPT)”里的 `COMx`。
+- macOS: `ls /dev/cu.usbmodem*`; the Cardputer is usually something like `/dev/cu.usbmodem21101` (don't pick the computer's built-in Bluetooth modem).
+- Linux: `ls /dev/ttyACM*`, usually `/dev/ttyACM0`.
+- Windows: open Device Manager and look for `COMx` under "Ports (COM & LPT)".
 
-不确定是哪一个？拔掉 Cardputer 再插上，重新执行一次命令，新出现的那个就是它。
+Not sure which one? Unplug the Cardputer, plug it back in and run the command again — the newly appeared device is it.
 
-**第 4 步：连不上时（可选）。** ESP32-S3 的 USB-Serial/JTAG 一般能自动进入下载模式；如果 esptool 一直停在 `Connecting...`，按住机身的 `G0` 键再插 USB（或按一下复位），进入下载模式后松开，再重新执行烧录命令。
+**Step 4: if it won't connect (optional).** The ESP32-S3 USB-Serial/JTAG usually enters download mode automatically; if esptool hangs at `Connecting...`, hold the `G0` side button while plugging in USB (or press reset), release once in download mode, then rerun the flash command.
 
-**（可选）从源码编译 KeyCmd。** 不用现成镜像的话：
+**(Optional) Build KeyCmd from source.** If you don't want to use the prebuilt image:
 
 ```sh
 PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5stack-cardputer
 ```
 
-编译产物在 `cardputer-keymod/.pio/build/m5stack-cardputer/`：`firmware.bin`（应用，1,860,368 字节，即 `dist/keycmd-app.bin`）、`firmware.factory.bin`（合并镜像，1,925,904 字节，即 `dist/keycmd.bin`）。
+Build outputs are in `cardputer-keymod/.pio/build/m5stack-cardputer/`: `firmware.bin` (app, 1,774,048 bytes = `dist/keycmd-app.bin`), `firmware.factory.bin` (merged image, 1,839,584 bytes = `dist/keycmd.bin`).
 
-**方式 A 还需要一个文件：官方 M5Launcher 3.1.0 的 Cardputer 镜像** `Launcher-m5stack-cardputer.bin`（1,386,928 字节，sha256 `5f3f74c8…ecb25a`）。从 M5Launcher 的 GitHub Release（标签 `3.1.0`）下载，或把文件名改好后放到工作区根目录，下面命令假设它叫 `Launcher-3.1.0-cardputer.bin`。
+To build the extkbd variant with the USB external keyboard, change the environment name to `m5stack-cardputer-extkbd`:
 
-### 2.2 方式 A：官方 M5Launcher 3.1.0（手把手 5 步）
+```sh
+PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5stack-cardputer-extkbd
+```
 
-![方式 A 安装步骤](/media/2026/12/keycmd-manual-06-install-steps-A-official.webp)
+Outputs are in `cardputer-keymod/.pio/build/m5stack-cardputer-extkbd/`: `firmware.bin` (app, 1,841,232 bytes = `dist/keycmd-extkbd-app.bin`), `firmware.factory.bin` (merged image, 1,906,768 bytes = `dist/keycmd-extkbd.bin`).
 
-*图 2-4：方式 A 全流程（官方 M5Launcher 3.1.0）。前 5 步完成安装，第 6 步是以后升级用的命令。*
+**Route A needs one more file: the official M5Launcher 3.1.0 Cardputer image** `Launcher-m5stack-cardputer.bin` (1,386,928 bytes, sha256 `5f3f74c8…ecb25a`). Download it from the M5Launcher GitHub Release (tag `3.1.0`), or rename it and put it in the workspace root; the commands below assume it is called `Launcher-3.1.0-cardputer.bin`.
 
-**第 1 步：把官方 M5Launcher 3.1.0 烧到 `0x0`。**
+### 2.2 Route A: official M5Launcher 3.1.0 (5 steps, step by step)
 
-全新设备（或不在乎机器里旧配置）直接整包写入：
+![Route A install steps](/media/2026/12/keycmd-manual-06-install-steps-A-official.webp)
+
+*Figure 2-4: the whole route A flow (official M5Launcher 3.1.0). Steps 1–5 install; step 6 is the command for later upgrades.*
+
+**Step 1: flash official M5Launcher 3.1.0 to `0x0`.**
+
+On a brand-new device (or one whose old settings don't matter), write the whole image:
 
 ```sh
 python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
   write_flash 0x0 Launcher-3.1.0-cardputer.bin
 ```
 
-- 成功时最后会看到 `Hash of data verified.` 和 `Hard resetting via RTS pin...`。
-- 如果卡在 `Connecting...`：按 2.1 第 4 步进入下载模式再试。
-- **想保留设备里已有的 KeyCmd 设置（WiFi、API Key、SSH、蓝牙配对）**：不要整包写。官方合并镜像在 `0x9000..0x10000`（NVS 和 otadata）是 `0xFF`，整包写会把 NVS 擦空。改为分两段写（实测这样从自编 4 MB 布局切到官方 3.1.0，NVS 17 项 KeyCmd 配置全部保留）：
+- On success you will see `Hash of data verified.` and `Hard resetting via RTS pin...` at the end.
+- If it hangs at `Connecting...`: enter download mode per 2.1 step 4 and retry.
+- **To keep the KeyCmd settings already on the device (WiFi, API keys, SSH, BLE pairing)**: do not write the whole image. The official merged image is `0xFF` at `0x9000..0x10000` (NVS and otadata), so a full write erases NVS. Write two segments instead (measured when moving from the self-built 4 MB layout to official 3.1.0: all 17 KeyCmd NVS entries were preserved):
 
 ```sh
 python3 - <<'PY'
 d = open('Launcher-3.1.0-cardputer.bin', 'rb').read()
-open('launcher_head.bin', 'wb').write(d[:0x9000])      # bootloader + 分区表
-open('launcher_app.bin',  'wb').write(d[0x10000:])     # Launcher 应用
+open('launcher_head.bin', 'wb').write(d[:0x9000])      # bootloader + partition table
+open('launcher_app.bin',  'wb').write(d[0x10000:])     # Launcher app
 PY
 python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
   write_flash 0x0 launcher_head.bin 0x10000 launcher_app.bin
 ```
 
-**第 2 步：重新上电，确认看到 Launcher 启动画面。**
+**Step 2: power-cycle and confirm you see the Launcher bootscreen.**
 
-拔插一次 USB-C（或关开电源开关），屏幕会出现并循环打印：
+Unplug and replug USB-C (or toggle the power switch); the screen shows this line in a loop:
 
 ```
 Press the button to enter the Launcher!
 ```
 
-![Launcher 启动画面与 5 秒窗口](/media/2026/12/keycmd-manual-07-launcher-boot.webp)
+![Launcher bootscreen and the 5-second window](/media/2026/12/keycmd-manual-07-launcher-boot.webp)
 
-*图 2-5：Launcher 启动画面示意（按实机串口输出重绘）与 5 秒窗口。只有重新上电才会出现；从 KeyCmd 里重启不会经过它。*
+*Figure 2-5: Launcher bootscreen (redrawn from the real serial output) and its 5-second window. It only appears on a fresh power-on, or when waking from deep sleep via INFO page `z` → `Enter` (see 8.1); a soft reboot from inside KeyCmd does not pass through it.*
 
-**第 3 步：另开一个终端，用上传脚本把 KeyCmd 装进 Launcher 自动新建的槽。**
+**Step 3: in another terminal, install KeyCmd into the slot the Launcher creates automatically.**
 
 ```sh
 python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode firmware
 ```
 
-- **必须用 app-only 的 `dist/keycmd-app.bin`（1,860,368 字节，和 `firmware.bin` 相同）**；不要用 `dist/keycmd.bin`（7 MB factory 合并镜像带自己的 bootloader 和分区表，是方式 B 专用）。
-- 串口不是默认的 `/dev/cu.usbmodem21101` 时，在命令末尾加 `--port <PORT>`（Windows 写 `--port COMx`）。
-- **时机很重要**：脚本启动后会等待最多 6 秒的 `Press the button to enter the Launcher!` 启动画面。如果设备已经进入 KeyCmd 或已经过了 5 秒，脚本会打印 `bootscreen seen: False` 然后等不到回应。正确做法是：**先重新上电，屏幕一出现启动画面就立刻运行这条命令**；错过了就再重新上电一次。
-- 脚本会自动做这几件事：等启动画面 → 发送 `nav SelPress` 进入菜单（暂停 5 秒自动启动）→ 发 `flash firmware KeyCmd 1860368` → 收到 `READY` 后等 3 秒（实测立刻发或只等 1.5 秒都会丢数据、报 `ERR Stream read timeout`）→ 按 2048 字节/块上传、每块等 `ACK` → 设备回 `OK flashed, rebooting` 并自动重启。官方 3.1.0 实测约 1 分钟（默认每块间隔 40 ms）。
-- **另一种装法（不用串口脚本）**：在 Launcher 菜单里选 `WUI` 用浏览器上传，或把 `dist/keycmd-app.bin` 拷到 SD 卡从 Launcher 的 OTA / SD 菜单安装。两种方式选的文件都是同一个 `keycmd-app.bin`（本次未实测 WUI 和 SD 卡，无 SD 卡可插；原理相同）。
-- 上传前请关闭占用这个串口的其他程序（串口监视器、另一个脚本等），否则串口会打不开或收不到 `ACK`。
+- **You must use the app-only `dist/keycmd-app.bin` (1,774,048 bytes, same as `firmware.bin`)**; do not use `dist/keycmd.bin` (a 7 MB factory merged image with its own bootloader and partition table — route B only).
+- If the port is not the default `/dev/cu.usbmodem21101`, add `--port <PORT>` at the end (Windows: `--port COMx`).
+- **Timing matters**: after starting, the script waits up to 6 s for the `Press the button to enter the Launcher!` bootscreen. If the device has already entered KeyCmd or the 5 s are gone, the script prints `bootscreen seen: False` and never gets a reply. Right way: **power-cycle first, and run the command the moment the bootscreen appears**; if you miss it, power-cycle again.
+- The script does this automatically: wait for the bootscreen → send `nav SelPress` to enter the menu (pausing the 5 s auto-boot) → send `flash firmware KeyCmd 1763744` → after `READY`, wait 3 s (measured: sending immediately or waiting only 1.5 s loses data and reports `ERR Stream read timeout`) → upload in 2048-byte chunks, waiting for `ACK` per chunk → the device replies `OK flashed, rebooting` and restarts on its own. Official 3.1.0 takes about 1 minute (default 40 ms between chunks).
+- **Another way (no serial script)**: choose `WUI` in the Launcher menu and upload from a browser, or copy the image to an SD card and install from the Launcher's OTA / SD menu. Two caveats: ① use the app-only image, not the merged image; ② name the file `KeyCmd.bin` or `KeyCmd-<version>.bin` — Launcher 3.1.0 matches "update into this slot" by the filename stem with the version stripped (`keycmd`); `keycmd-app.bin` has the stem `keycmdapp` and will be treated as a new firmware in a new slot (the old slot stays and must be deleted by hand). WUI and SD install were not tested this time (no SD card available; the principle is the same).
+- Close any other program holding this serial port (serial monitor, another script) before uploading, or the port won't open or no `ACK` will arrive.
 
-**第 4 步：等脚本结束，设备自动重启进入 KeyCmd。**
+**Step 4: wait for the script to finish; the device restarts into KeyCmd automatically.**
 
-终端最后看到 `device: OK flashed, rebooting` 和 `result: OK` 就表示写入成功。Launcher 此时已把分区表改成：`keycmd` 槽在 `0x170000`、大小 `0x1D0000`（1856 KB），并标成 `<-- BOOT`。以后每次上电，不按任何键，5 秒后也会自动进入 KeyCmd。
+When the terminal finally shows `device: OK flashed, rebooting` and `result: OK`, the write succeeded. The Launcher has now rewritten the partition table: the `keycmd` slot is at `0x170000`, sized with 64 KB alignment (a fresh install of the current default build gets `0x1B0000` = 1728 KB; if overwriting an old slot in place, the original `0x1D0000` = 1856 KB stays), and marked `<-- BOOT`. From now on, every power-on enters KeyCmd after 5 s if no key is pressed.
 
-**第 5 步：验证屏幕。** 屏幕出现 `HID PASSTHROUGH` 主界面就成功了；如果 KeyMod 还没配对，会先显示 `Select KeyMod` 或 `Pairing / bonding`，按第 3 节配对后自动回到主界面。
+**Step 5: verify the screen.** The `HID PASSTHROUGH` main screen means success; if the KeyMod is not paired yet you will first see `Select KeyMod` or `Pairing / bonding` — pair per section 3 and it returns to the main screen automatically.
 
-**第 6 步（以后升级用）：先重新上电让启动画面出现，再覆盖写同一个槽。**
+**Step 6 (for later upgrades): power-cycle so the bootscreen appears, then overwrite the same slot.**
 
 ```sh
 python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode overwrite
 ```
 
-`--mode overwrite` 只替换已有的 `keycmd` 槽，不会新增槽位，也不会动 NVS 里的 WiFi / API Key / 配对信息。实测升级后分区表仍只有一个 `keycmd` 槽（地址 `0x170000` 不变），KeyCmd 重启后 `bonding done ok=1` 无需重配、WiFi 自动 `got_ip`。
+`--mode overwrite` replaces only the existing `keycmd` slot — no new slot, and NVS WiFi / API key / pairing info is untouched. Measured after upgrade: the partition table still has a single `keycmd` slot (address `0x170000` unchanged), KeyCmd logs `bonding done ok=1` without re-pairing, and WiFi gets an IP automatically (`got_ip`). If a future image is larger than the old slot, Launcher 3.1.0's `overwrite` deletes the old slot and rebuilds a larger one at the same place, 64 KB aligned (4.7 MB free follows it; today's 1,774,048 / 1,841,232-byte images never hit this path).
 
-> **方式 A 常见卡点**
-> - `bootscreen seen: False`：设备当时不在启动画面。重新拔插 USB-C，看到启动画面后立即运行脚本。
-> - `device: ERR Stream read timeout`：收到 `READY` 后第一块数据发得太早，被丢掉了（0 秒、1.5 秒都复现过）。请用最新版 `launcher/tools/lc_upload.py`（收到 `READY` 后默认等 3 秒再发第一块）；如果仍出现，加 `--start-delay-ms 4000` 重试。
-> - 一直等 `READY` 或 `ACK` 超时：串口被其他程序占用，或线材接触不良；关掉其他串口程序、换根数据线，重新上电再跑。
-> - 传到一半断了：重新上电再跑同一条命令即可；如果 `--mode firmware` 提示槽已存在或没有空间，就改用 `--mode overwrite`。
-> - 装完想确认槽位：在 Launcher 启动画面/菜单时执行 `python3 launcher/tools/lc_cmd.py "partitions"`，应看到图 2-7 中的 `keycmd ... offset=0x170000 size=0x1D0000 (1856Kb) <-- BOOT` 和 `<free> offset=0x340000 size=0x4C0000 (4864Kb)`。
-> - 以前装过自编 4 MB 单槽版（`dist/m5launcher-cardputer-4mb.bin`）：按 2.2 第 1 步的「分两段写」重烧官方 Launcher 3.1.0 即可切回官方布局，然后照第 2–5 步安装 KeyCmd；NVS 设置会保留（旧槽位残留数据在空闲区里，Launcher 会自动忽略）。自编版仍保留在 `launcher/` 作为离线/自编构建变体，原理见另一篇文章《给 M5Launcher 换一张 4 MB 大槽》。
+> **Common route A snags**
+> - `bootscreen seen: False`: the device was not on the bootscreen. Unplug and replug USB-C, and run the script as soon as the bootscreen appears.
+> - `device: ERR Stream read timeout`: the first chunk was sent too early after `READY` and got dropped (reproduced at 0 s and 1.5 s). Use the latest `launcher/tools/lc_upload.py` (waits 3 s after `READY` before the first chunk); if it still happens, retry with `--start-delay-ms 4000`.
+> - `READY` or `ACK` keeps timing out: the serial port is held by another program, or the cable is loose; close other serial programs, try another cable, power-cycle and rerun.
+> - Transfer cut off midway: power-cycle and run the same command again; if `--mode firmware` says the slot exists or there is no space, switch to `--mode overwrite`.
+> - To check the slot afterwards: run `python3 launcher/tools/lc_cmd.py "partitions"` while on the Launcher bootscreen/menu. A fresh install of the current default build should show `keycmd ... offset=0x170000 size=0x1B0000 (1728Kb) <-- BOOT`, `<free> offset=0x320000 ...`; an in-place overwrite of an old slot still shows `size=0x1D0000 (1856Kb)`, `<free> offset=0x340000 size=0x4C0000 (4864Kb)` (figure 2-7 is the output from a 2026-12-29 install with the older image; the actual slot size is authoritative).
+> - If you previously installed the self-built 4 MB single-slot image (`dist/m5launcher-cardputer-4mb.bin`): reflash official Launcher 3.1.0 using the "two segment write" in 2.2 step 1 to return to the official layout, then follow steps 2–5 to install KeyCmd; NVS settings are preserved (leftover old-slot data sits in free space and the Launcher ignores it). The self-built variant stays in `launcher/` as an offline/self-built option; for the principle see the companion article "Giving M5Launcher a 4 MB slot".
 
-### 2.3 方式 B：独立运行（手把手 2 步）
+### 2.3 Route B: standalone (2 steps, step by step)
 
-![方式 B 安装步骤](/media/2026/12/keycmd-manual-09-install-steps-B.webp)
+![Route B install steps](/media/2026/12/keycmd-manual-09-install-steps-B.webp)
 
-*图 2-6：方式 B 全流程。一步烧写、重启直达；右侧是烧录成功的终端输出节选。*
+*Figure 2-6: the whole route B flow: one flash, reboot straight in; on the right is an excerpt of the successful terminal output.*
 
-**第 1 步：把合并镜像写到 `0x0`。**
+**Step 1: write the merged image to `0x0`.**
 
 ```sh
 python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
   write_flash 0x0 dist/keycmd.bin
 ```
 
-- `dist/keycmd.bin` 就是 `firmware.factory.bin`，1,925,904 字节（bootloader + 分区表 + boot_app0 + 应用），sha256 `bb949f23…582a7f`。
-- 也可以从源码直接编译上传：`PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5stack-cardputer -t upload`。
-- 成功时同样会看到 `Hash of data verified.` 和复位提示。
+- `dist/keycmd.bin` is `firmware.factory.bin`: 1,839,584 bytes (bootloader + partition table + boot_app0 + app), sha256 `3114422a…91130c`. The M5Burner listing uses the release-named copy of the same file, `dist/KeyCmd-v1.0.0-factory.bin` (see `docs/m5burner/M5BURNER.md`).
+- You can also build and upload straight from source: `PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5stack-cardputer -t upload`.
+- On success you again see `Hash of data verified.` and the reset message.
 
-**第 2 步：重启，直接进入 KeyCmd。** 没有 Launcher 菜单，也不用等 5 秒：上电后屏幕先显示 `Select KeyMod` 扫描，或直接出现 `HID PASSTHROUGH`（已配对时约 2 秒回连）。
+**Step 2: reboot — straight into KeyCmd.** No Launcher menu and no 5-second wait: after power-on the screen first shows the `Select KeyMod` scan, or goes straight to `HID PASSTHROUGH` (about 2 s when already paired).
 
-**想换回 M5Launcher？** 先按 2.2 第 1 步把官方 Launcher 3.1.0 烧到 `0x0`（想保留 WiFi / 配对等设置就用「分两段写」，不要整包覆盖），再按 2.2 第 2–5 步安装 KeyCmd。NVS 里的配置会自动沿用。
+**Want M5Launcher back?** First flash official Launcher 3.1.0 to `0x0` per 2.2 step 1 (use the "two segment write" to keep WiFi / pairing settings; don't overwrite the whole image), then install KeyCmd per 2.2 steps 2–5. The NVS settings carry over automatically.
 
-### 2.4 安装成功的标志：终端输出对照
+### 2.4 Signs of success: compare the terminal output
 
-![安装成功的终端输出](/media/2026/12/keycmd-manual-10-terminal-verify-official.webp)
+![Terminal output of a successful install](/media/2026/12/keycmd-manual-10-terminal-verify-official.webp)
 
-*图 2-7：安装与验证输出示例（实机输出节选，耗时因机器而异）。上半部分 `lc_cmd.py "partitions"` 需要在 Launcher 启动画面或菜单时执行；下半部分是 `lc_upload.py` 的典型输出（官方 3.1.0 实测约 1 分钟）。*
+*Figure 2-7: example install and verification output (excerpt from a real device; timings vary by machine). The upper half, `lc_cmd.py "partitions"`, must be run while on the Launcher bootscreen or menu; the lower half is typical `lc_upload.py` output (about 1 minute measured with official 3.1.0).*
 
-**对照检查清单（方式 A）**：
+**Checklist (route A)**:
 
-- [ ] `lc_upload.py` 打印 `device: READY 1860368` → 数据全部发完 → `device: OK flashed, rebooting` → `result: OK`。
-- [ ] `partitions` 输出里有 `keycmd  type=app subtype=ota_0  offset=0x170000  size=0x1D0000 (1856Kb)  <-- BOOT`、`<free> offset=0x340000 size=0x4C0000 (4864Kb)`，`Flash size: 8Mb, free total: 4864Kb`。
-- [ ] 重启后屏幕显示 `HID PASSTHROUGH`（或正在扫描/配对），顶栏显示 `KM` 和绿点。
-- [ ] 串口日志（115200）出现 `[km] bonding done ok=1`、`[km] ready rssi=... mtu=247`；WiFi 配置后出现 `[wifi] got_ip ...`。
+- [ ] `lc_upload.py` prints `device: READY 1900032` → all data sent → `device: OK flashed, rebooting` → `result: OK`.
+- [ ] The `partitions` output contains `keycmd  type=app subtype=ota_0  offset=0x170000  size=0x1B0000 (1728Kb)  <-- BOOT` (fresh install; `0x1D0000 (1856Kb)` when overwriting an old slot), `Flash size: 8Mb`, followed by a `<free>` region (about 4.8–4.9 MB).
+- [ ] After reboot the screen shows `HID PASSTHROUGH` (or scanning / pairing), and the top bar shows `KM` with a green dot.
+- [ ] The serial log (115200) shows `[km] bonding done ok=1`, `[km] ready rssi=... mtu=247`; after WiFi is configured, `[wifi] got_ip ...`.
 
-**方式 B** 的检查更简单：`esptool` 打印 `Hash of data verified.`，重启后屏幕直接出现 KeyCmd 主界面或扫描页即可。
+**Route B** is even simpler to check: `esptool` prints `Hash of data verified.`, and after reboot the KeyCmd main screen or scan page appears on the display.
 
-### 2.5 首次开机之后：5 步进入工作状态
+### 2.5 After the first boot: 5 steps to working state
 
-1. **等它连上 KeyMod**：上电自动扫描 8 秒内找到 KeyMod；首次会显示 `Pairing / bonding`，配对码由 Cardputer 自动输入，等几秒进入 `HID PASSTHROUGH`。
-2. **试一下键盘**：在 Cardputer 上打几个字，看被控主机是否收到（连的是哪台主机由 KeyMod 的 USB 决定）。
-3. **进菜单看看**：按 `Fn+Tab`，顶部出现 `1 HID  2 MACRO  3 INFO  4 SSH  5 AGENT` 标签栏（见第 4 节）。
-4. **（可选）配 WiFi 和 LLM**：按 `5` 进 AGENT → 选 `WiFi config` 填 SSID/密码 → 选 `LLM config` 填 API URL / Model / Key（见 9.3、9.4）。
-5. **回到键盘透传**：按 `1`（或再按一次 `Fn+Tab`）回到 HID，开始正常使用。
-
----
-
-## 3. 连接 KeyMod（蓝牙）
-
-![连接 KeyMod 的流程](/media/2026/12/keycmd-manual-11-ble-flow.webp)
-
-*图 3-1：从上电到 ready 的完整流程（实机截图 + 流程图）。已配对时走绿色快路径，约 2 秒；首次连接多经过一次 Pairing / bonding。*
-
-### 3.1 自动连接 / 手动选择
-
-1. **自动**：开机后 KeyMod 自动扫描 8 秒一轮，优先自动连接上次配对过的 KeyMod（列表里带 `saved` 标记的设备）。如果已配对，扫描到它的广播就会立刻发起连接，不用手动操作。
-2. **手动**（首次、换 KeyMod、或自动没连上时）：在 `Select KeyMod` 画面用 `w`/`s` 移动 `>` 选中目标，按 `Enter` 连接；按 `R` 重新扫描。列表右侧显示信号强度（`-70 dB` 以内比较稳，绿色；更弱显示琥珀色）。
-3. 连接过程屏幕依次显示：`Connecting...` →（首次）`Pairing / bonding` → `Setting up GATT` → 进入 `HID PASSTHROUGH`。
-
-### 3.2 首次配对
-
-1. 选中 KeyMod 按 `Enter` 后，屏幕显示 `Pairing / bonding` 和 `passkey 666666 (legacy pairing)`（老固件默认 `000000`）。
-2. KeyMod 屏幕只显示配对码、不接受输入，配对码由 Cardputer 这边自动输入：先试记住的 PIN，失败自动换另一个再试（`666666` / `000000`）。
-3. 耐心等几秒（阶段超时约 15 秒）；成功后自动进入 GATT 发现并出现主界面，PIN 记入 NVS，以后不用再配。
-
-### 3.3 已配对回连
-
-配过一次以后，每次开机自动扫描并加密回连，通常 2 秒左右完成：跳过 Pairing，直接 `Connecting...` → `Setting up GATT` → `HID PASSTHROUGH`。串口日志会打印 `[km] connect -> 0`、`[km] bonding done ok=1`、`[km] discovered tx=1 rx=1`、`[km] ready ...`。
-
-### 3.4 连不上时按顺序检查
-
-- KeyMod 是否通电、插好？Cardputer 离它是否太远（看列表里的 dB 值）。
-- 按 `R` 重新扫描一轮（约 8 秒）。
-- 列表里设备名可能是 `KeyMod`、`KeyMod xxxx` 或 `BLEdev xxxx`，别只看名字；优先选带 `saved` 或信号最强的。
-- 换过 KeyMod 或删过配对：在列表里手动选中它按 `Enter` 重新配对。
-- 配对总失败：KeyMod 配对槽可能满了或有残留旧配对，先在 KeyMod 端清除配对，再在串口控制台执行 `~forget` 后重新扫描（见第 11 节）。
-- 如果串口日志出现 `[km] security timeout`：说明 15 秒内安全握手未完成，KeyCmd 会断开并回到扫描；重新上电或按 `R` 再试一次。
+1. **Wait for it to connect to the KeyMod**: on power-on it scans and finds the KeyMod within 8 s; the first time shows `Pairing / bonding`, the passkey is entered by the Cardputer automatically, and after a few seconds it enters `HID PASSTHROUGH`.
+2. **Try the keyboard**: type a few characters on the Cardputer and see whether the target host receives them (which host it is depends on where the KeyMod's USB is plugged in).
+3. **Look around the menu**: press `Fn+Tab`; the tab bar `1 HID  2 MACRO  3 INFO  4 SSH  5 AGENT` appears at the top (see section 4).
+4. **(Optional) configure WiFi and the LLM**: press `5` for AGENT → pick `WiFi config` and fill in SSID/password → pick `LLM config` and fill in API URL / Model / Key (see 10.3, 10.4).
+5. **Back to keyboard passthrough**: press `1` (or `Fn+Tab` again) to return to HID and start using it normally.
 
 ---
 
-## 4. 五个页面与基本操作
+## 3. Connecting the KeyMod (Bluetooth)
 
-![五个页面地图](/media/2026/12/keycmd-manual-12-tabs-map.webp)
+![KeyMod connection flow](/media/2026/12/keycmd-manual-11-ble-flow.webp)
 
-*图 4-1：五个页面总览（实机截屏缩略图）+ 切换口诀。*
+*Figure 3-1: the whole flow from power-on to ready (real screenshots + flow chart). When already paired it takes the green fast path (~2 s); the first connection additionally goes through Pairing / bonding.*
 
-**手把手切换一次**：
+### 3.1 Automatic connect / manual selection
 
-1. 在 `HID PASSTHROUGH` 画面按 `Fn+Tab`，进入菜单模式，顶部出现标签栏：`1 HID  2 MACRO  3 INFO  4 SSH  5 AGENT`。
-2. 直接按数字键换页：`1` HID / `2` MACRO / `3` INFO / `4` SSH / `5` AGENT；也可以按 `w`/`s` 移动选中项再按 `Enter`（标签栏页面里数字键是直达）。
-3. 想回到打字透传：按 `1`，或再按一次 `Fn+Tab`。
+1. **Automatic**: after boot KeyCmd scans for KeyMod in 8-second rounds and prefers the previously paired KeyMod (marked `saved` in the list). If paired, it connects as soon as it hears that device's advertisement — no manual action.
+2. **Manual** (first time, a different KeyMod, or automatic didn't connect): on the `Select KeyMod` screen use `w`/`s` to move the `>` cursor to the target and press `Enter` to connect; press `R` to rescan. Signal strength is shown on the right of each row (`-70 dB` or better is solid, shown in green; weaker shows amber).
+3. While connecting the screen shows in order: `Connecting...` → (first time) `Pairing / bonding` → `Setting up GATT` → `HID PASSTHROUGH`.
 
-| 键 | 页面 | 用途 |
+### 3.2 First-time pairing
+
+1. After selecting the KeyMod and pressing `Enter`, the screen shows `Pairing / bonding` and `passkey 666666 (legacy pairing)` (older firmware defaults to `000000`).
+2. The KeyMod screen only displays the passkey and accepts no input; the passkey is entered by the Cardputer: it first tries the remembered PIN, and on failure automatically tries the other one (`666666` / `000000`).
+3. Wait a few seconds patiently (phase timeout about 15 s); on success GATT discovery runs and the main screen appears. The PIN is stored in NVS so you never pair again.
+
+### 3.3 Reconnecting when already paired
+
+Once paired, each boot scans and reconnects encrypted, usually in about 2 seconds: Pairing is skipped, going straight `Connecting...` → `Setting up GATT` → `HID PASSTHROUGH`. The serial log prints `[km] connect -> 0`, `[km] bonding done ok=1`, `[km] discovered tx=1 rx=1`, `[km] ready ...`.
+
+### 3.4 If it won't connect, check in this order
+
+- Is the KeyMod powered and plugged in? Is the Cardputer too far away (watch the dB value in the list)?
+- Press `R` to run another ~8 s scan.
+- Device names may be `KeyMod`, `KeyMod xxxx` or `BLEdev xxxx` — don't rely on the name; prefer the one marked `saved` or with the strongest signal.
+- Switched KeyMod or cleared pairing: select it manually in the list and press `Enter` to pair again.
+- Pairing keeps failing: the KeyMod's pairing slots may be full or hold a stale pairing; clear pairing on the KeyMod side first, then run `~forget` in the serial console and rescan (see section 12).
+- If the serial log shows `[km] security timeout`: the security handshake did not finish within 15 s, so KeyCmd disconnects and returns to scanning; power-cycle or press `R` and try again.
+- Used to connect fine, but now the Cardputer can't see the KeyMod (while a phone can)? First make sure ExtKbd isn't on: if the INFO page shows `ExtKbd ON ...` (or a boot countdown `ExtKbd kbd=0 BLE in Ns`), BLE scanning has stopped to leave the radio to the phone app, so the Cardputer not seeing it is expected; press `h` on the INFO page to turn it off and reboot (see 5.2).
+
+---
+
+## 4. The five pages and basic operation
+
+![Map of the five pages](/media/2026/12/keycmd-manual-12-tabs-map.webp)
+
+*Figure 4-1: overview of the five pages (real screenshot thumbnails) + how to switch.*
+
+**Switching, step by step**:
+
+1. On the `HID PASSTHROUGH` screen press `Fn+Tab` to enter menu mode; the tab bar appears at the top: `1 HID  2 MACRO  3 INFO  4 SSH  5 AGENT`.
+2. Press a digit to change page directly: `1` HID / `2` MACRO / `3` INFO / `4` SSH / `5` AGENT; you can also move the selection with `w`/`s` and press `Enter` (on tabbed pages the digits jump straight there).
+3. To return to keyboard passthrough: press `1`, or `Fn+Tab` again.
+
+| Key | Page | Purpose |
 | --- | --- | --- |
-| `1` | HID | 回到键盘鼠标透传 |
-| `2` | MACRO | 运行宏脚本 |
-| `3` | INFO | 设备状态、BLE-Eth 能力、媒体键 |
-| `4` | SSH | 通过 KeyMod BLE-Eth 隧道连 SSH 终端 |
-| `5` | AGENT | AI 规划执行 + 语音输入 + WiFi/LLM 配置 |
+| `1` | HID | Back to keyboard and mouse passthrough |
+| `2` | MACRO | Run macro scripts |
+| `3` | INFO | Device status, BLE-Eth capabilities, media keys |
+| `4` | SSH | SSH terminal over the KeyMod BLE-Eth tunnel |
+| `5` | AGENT | AI planning and execution + voice input + WiFi/LLM configuration |
 
-> **重要**：菜单模式下按键只给 KeyCmd 界面用，**不会**发给被控主机；想打字给目标机，先按 `1` 回到 HID 透传。
+> **The menu no longer needs a KeyMod link first** (since 2026-12-30): pressing `Fn+Tab` on the `Select KeyMod` scan page also opens the menu (footer hint `Fn+Tab:menu`), so WiFi / LLM can be configured first; background scanning and reconnecting continue as usual, and once connected you stay on the current page. In ExtKbd mode the menu also works without a KeyMod link (see 5.2).
+
+> **Important**: in menu mode keys belong to the KeyCmd UI and are **not** sent to the target host; to type on the target, press `1` to return to HID passthrough first.
 
 ---
 
-## 5. HID 透传与鼠标
+## 5. Typing without the thumb keyboard: phone web keyboard and USB external keyboard
 
-### 5.1 键盘直通
+The Cardputer-Adv thumb keyboard is tiny, but it is painful for **WiFi passwords, API keys, SSH passwords and long tasks**: upper/lower case and symbols need the Fn layer, and you can't even tell on screen whether you typed them right. **New on 2026-12-30**: two ways to feed text into KeyCmd — they share the same input path as the built-in keyboard and **only insert characters into the text field that is currently open**; they never trigger menu hotkeys:
 
-在 `HID PASSTHROUGH` 画面下（见图 1-3），在 Cardputer 上按键，输入会经蓝牙发给 KeyMod，由其模拟成 USB 键盘发给被控主机。`Ctrl`、`Opt`、`Fn`、`Shift` 等组合键按 Cardputer 键位生效。**验证方法**：连好 KeyMod 后，把光标放到被控主机的文本编辑器里，在 Cardputer 上打一句话，能出现就说明链路通了。
+| | 5.1 Phone web keyboard | 5.2 USB external keyboard (USB Host) |
+| --- | --- | --- |
+| How to type | Open the URL shown on the Cardputer screen in a phone browser, then type / paste | Plug the KeyMod back into the Cardputer's USB-C port through an OTG adapter; type with the KeyCmd phone app or an ordinary USB keyboard |
+| What you need | Cardputer on WiFi + a phone on the same LAN | USB-C OTG adapter + the `extkbd` firmware build |
+| Where it can type | Text fields: WiFi / LLM / STT config, Agent task, SSH credentials and terminal, local echo terminal | Same as left, plus menu keys fully equivalent to the built-in keyboard |
+| Limits | Printable ASCII only; fields have length caps | While enabled the USB-C serial port disappears and BLE stops scanning for the KeyMod |
+| Firmware | Both default and extkbd builds | Only `dist/keycmd-extkbd*.bin` |
 
-### 5.2 鼠标控制（三种方式）
+> **Also fixes an old annoyance: the menu no longer requires a KeyMod connection first.** Press `Fn+Tab` right on the `Select KeyMod` scan screen at boot to open the menu (footer hint `w/s:sel Ent:conn R:scan Fn+Tab:menu`) and configure WiFi / LLM first; background scanning and reconnecting continue, and connecting won't kick you off the current page. The old "can't reach LLM config without a KeyMod link" is gone.
 
-![鼠标控制的三种方式](/media/2026/12/keycmd-manual-13-mouse-modes.webp)
+### 5.1 Phone web keyboard (WiFi; included in the default firmware)
 
-*图 5-1：三种进入鼠标层的方式和各自适用场景。*
+![Web keyboard page real screenshot](/media/2026/12/keycmd-manual-shot-webkbd.webp)
 
-**方式 ①：按一下 `G0` 锁存鼠标模式**
+*Figure 5-1: the web keyboard page opened with `w` on the INFO page (real screenshot, IP masked). Large green text is the Cardputer's IP; amber text is this boot's path `/w/<token>`; below are the port and counters and the currently focused text field.*
 
-1. 按一下机身侧面的 `G0` 键，屏幕出现 `MOUSE LAYER` 大字（实机截图见下方图注）。
-2. 倾斜机身，陀螺仪带着指针移动。
-3. `Ctrl` = 左键，`Opt` = 右键；`z`/`x`/`c` = 左 / 右 / 中键；`w`/`s` = 滚轮上 / 下。
-4. 再按一下 `G0` 退出；按 `Fn+Tab` 回菜单也会退出。
+**First look at the four-step flow (figure 5-2)**: enter the menu → press `w` on the INFO page → copy the URL shown on screen → open it on the phone, select the text field on the Cardputer first, then send from the phone.
 
-**方式 ②：快速双击 `G0` 让指针归中**
+![Phone web keyboard four-step flow](/media/2026/12/keycmd-manual-24-webkbd-steps-v2.webp)
 
-- 快速按两下 `G0`，发送绝对鼠标报告，把指针吸到被控屏幕正中央（对 Windows 有效；macOS 会忽略绝对鼠标报告，这是系统行为）。不会改变鼠标模式开关状态。
+*Figure 5-2: phone web keyboard in four steps (real screenshots + numbered hints; follow the ①→②→③→④ arrows). ① The last item in the scan page footer, `Fn+Tab:menu`, enters the menu (works without a KeyMod link); ② press `3` for the INFO page — `h:ext w:web kbd` at the start of the third footer line means `w` is available; ③ the screen shows the IP and this boot's `/w/<token>` (IP masked); ④ open that URL in the phone browser, first press `Enter` on the Cardputer to open a text field, then send.*
 
-**方式 ③：按住 `Fn+Ctrl`（或按住 `Opt`）的临时鼠标层**
+**Step 1: get KeyCmd on WiFi.** For the web keyboard to reach the Cardputer from the phone, the Cardputer must be online: `Fn+Tab` for the menu → `5` for AGENT → `w`/`s` to `WiFi config` → `Enter` → fill in SSID / Password → `[ Save & connect ]` (see 10.4 for details). **Note: the first time you configure WiFi the web keyboard isn't available yet (it depends on WiFi itself)**, so do that step with the built-in keyboard, or set up the USB external keyboard from 5.2 first.
 
-- 按住期间：`;` `,` `.` `/`（即 Fn 层的方向键）移动指针，倾斜机身也能移动；`z`/`x`/`c` 点击；`w`/`s` 滚轮。
-- 松开按键立即恢复普通打字，不用切换模式，适合临时挪一下指针。
+**Step 2: open the web keyboard page on the Cardputer** (figure 5-2 ①→②). `Fn+Tab` for the menu → `3` for INFO → press **`w`**. The screen shows (figure 5-1):
 
-![鼠标层实机画面](/media/2026/12/keycmd-manual-shot-mouse-layer.webp)
+- A large green IP (e.g. `192.168.x.y`) and a large amber path `/w/<token>`. **The token is generated randomly with `esp_random()` on every boot as 6 hex digits**, so it changes after each reboot — trust the screen.
+- `port 80  typed N  queued Q  req R`: total characters typed / inject queue depth / request count.
+- `field: <name> (length)` or `field: none - open a text field`: whether a text field is currently being edited.
+- Footer `w/Esc: back  phone types into KeyCmd`: press `w` or `Esc` again to return to the INFO page.
 
-*图 5-2：鼠标模式实机截屏：顶部显示 `KM -55dB`，大字 `MOUSE LAYER`，下方提示 `Ctrl:L  Opt:R  z/x/c:left/mid/right  w/s:wheel`。*
+> While WiFi is not connected this page shows `WiFi: off` or `WiFi: connecting...` and tells you to do WiFi config first; if the server failed to start it shows `web kbd server NOT listening` in red.
 
-### 5.3 灵敏度与方向（进阶）
+**Step 3: open the URL on your phone (same LAN).** In the phone browser type `http://<IP>/w/<token>` (e.g. `http://192.168.20.50/w/7ce042`, copy it from the screen). The page from top to bottom:
 
-在串口控制台输入以下命令（写入 NVS，重启仍生效）：
+- **Status bar**: `<field name> · N chars · Q queued`, refreshed every 1.5 s; when no text field is focused it shows `no text field focused on the Cardputer`, and when it cannot reach the device, `connection lost`.
+- **Single-line input** (placeholder `type or paste here`; paste is supported, and phone password managers can autofill it) + two buttons **`Send`** and **`Send + Enter`**. Pressing the phone keyboard's return key in the box equals `Send` (text only, no Enter key).
+- **A row of special keys**: `Esc`, `Tab`, `⌫` (Backspace), `Del`, `←` `↑` `↓` `→`, `Enter` (wide button).
+- A footer hint: open a text field on the Cardputer first; printable ASCII only.
+
+![Phone web keyboard page annotations](/media/2026/12/keycmd-manual-25-webkbd-phone-annotated.webp)
+
+*Figure 5-3: phone web keyboard page annotations (rendered from the HTML embedded in the firmware; the status bar example has `API Key` focused). ① Status bar `<field name> · N chars · Q queued`, refreshed every 1.5 s; ② single-line input, paste and phone password managers work; ③ `Send` sends text only, `Send + Enter` also presses the submit key afterwards; ④ row of special keys `Esc` / `Tab` / `Backspace` / `Del` / arrows / `Enter`; ⑤ send log and footer hint.*
+
+**Step 4: open the target text field on the Cardputer first, then type on the phone.** For example `5` AGENT → `s` to `LLM config` → `Enter` → select `API Key` → `Enter` to edit (the cursor `_` appears). The Cardputer's web keyboard page now changes to `field: API Key (0)`, and the phone status bar shows `API Key` too. Type on the phone and tap `Send`: the characters appear in the Cardputer's field instantly; `Send + Enter` equals typing and then pressing the submit key. `⌫`, the arrows, `Esc` (cancel and restore) and `Enter` (finish and save) all have buttons on the phone.
+
+**Where it can type** (same "text context" list as 5.2; whatever `field:` shows is authoritative):
+
+| Location | `field:` shows |
+| --- | --- |
+| Agent → WiFi config → edit SSID / Password | `WiFi SSID` / `WiFi password` |
+| Agent → LLM config → 6 fields | `API URL` / `Model` / `API Key` / `STT URL` / `STT Model` / `STT Key` |
+| Agent → Task edit | `Agent task` |
+| SSH → edit Host / Port / User / Pass | `SSH host` / `SSH port` / `SSH user` / `SSH password` (`Prof` and `OS` rows are list/cycle selectors, not text fields) |
+| SSH connected (`SSH:CONNECTED`) terminal | `SSH terminal` |
+| Local echo terminal opened with `o` on the SSH page | `SSH local shell` |
+
+**Rules and limits**:
+
+- **Only accepted while a text field is focused.** With no text field open the server rejects it outright, the phone log shows `not sent: focus a text field on the Cardputer first` and the queue is cleared. So on the HID passthrough page or menu navigation pages, characters from the phone **never** trigger hotkeys like `h` or `r`, and are never forwarded to the target host.
+- **Printable ASCII only**: non-ASCII characters such as Chinese are dropped and counted (phone log `sent N char(s) (M skipped)`); `\n` acts as Enter and `\t` as Tab. At most 200 characters per send.
+- Each field has its own length cap (SSID 32, WiFi password 63, LLM/STT fields 120, Agent task 90); anything beyond is not inserted.
+- **Every URL must carry the token**: a wrong token returns `403`; the token changes on every reboot, so read the latest value from the Cardputer screen.
+- It is plain HTTP on the LAN (there isn't enough heap to run BLE + WiFi + a TLS server at once); don't use it on untrusted public networks. At most 3 concurrent connections, idle ones close after 12 s. The server starts when WiFi gets an IP and stops when WiFi drops; reconnecting WiFi within the same boot keeps the token.
+- The serial log prefix is `[webkbd]`; bench commands are in section 12.
+
+> **Verification status (2026-12-30, real hardware)**: the default firmware was verified on a Cardputer-Adv — boots, joins WiFi and starts the server (`~webkbd` → `running=1 ip=… token=…`); from the same LAN `GET /w/<token>` returns 200 (page 3,815 bytes), `GET /s/<token>` returns `{"ctx":"","len":0,"q":0,"ch":0}`, a wrong token returns 403; with no KeyMod connected at all, `Fn+Tab` menu → `5` AGENT → `LLM config` → edit `API URL`, sending `ABC` from the web page grew the field from 43 to 46, and `Esc` restored it to 43. **Not yet tested**: typing in a real phone browser, password-manager autofill, and using the web keyboard to enter a WiFi password (needs a run on your phone).
+
+### 5.2 USB external keyboard (USB Host mode, extkbd firmware build)
+
+**The idea**: turn the direction around. Normally the KeyMod is a USB keyboard/mouse plugged into the target host; now, through a **USB-C OTG adapter** (C male → A female, matching the KeyMod Plus USB-A plug), plug it into the Cardputer-Adv's own USB-C port, and the ESP32-S3 acts as a **USB Host**, enumerating the KeyMod as a standard USB HID keyboard. Text typed on the KeyCmd phone app (over BLE to the KeyMod) or on any ordinary USB keyboard then goes into KeyCmd on the Cardputer. **The KeyMod firmware needs no change.**
+
+![USB external keyboard wiring and INFO page annotations](/media/2026/12/keycmd-manual-26-extkbd-wiring-v2.webp)
+
+*Figure 5-4: USB external keyboard wiring and INFO page annotations. Top: the wiring chain — phone KeyCmd app →BLE→ KeyMod (USB-A male) →OTG adapter (C male → A female)→ Cardputer-Adv USB-C (Host). Bottom: real INFO page screenshot (LAN address masked): ① `Fn+Tab` for the menu, then `3` for INFO; ② the `ExtKbd` status row (shown off: `ExtKbd OFF h:toggle USB host`); ③ the third footer line `h:ext w:web kbd z:sleep->launcher` — `h` toggles the USB external keyboard, `w` opens the web keyboard page of 5.1, `z` deep-sleeps for 2 s and wakes into the M5Launcher bootscreen (see 8.1).*
+
+> **Firmware choice (important)**: the external keyboard needs the separate `extkbd` build (environment `m5stack-cardputer-extkbd`, `-DKEYCMD_EXT_KBD=1`). The default build has no USB Host stack: its INFO page shows `ExtKbd n/a (extkbd build)` and `h` does nothing; the default build still has the web keyboard of 5.1.
+>
+> - **Route B (standalone)**: flash `dist/keycmd-extkbd.bin` at `0x0` (1,906,768 bytes, sha256 `f4a81814…56d69f`).
+> - **Route A (M5Launcher)**: install `dist/keycmd-extkbd-app.bin` (1,841,232 bytes, sha256 `7f0ed186…120483`) into the Launcher slot directly — it is **59,312 bytes** smaller than the official `keycmd` slot (`0x1D0000` = 1,900,544 bytes); install as in 2.2 with the filename replaced by `dist/keycmd-extkbd-app.bin` and `--name KeyCmd` still works (it goes into the same slot; to keep the default build alongside, use a different `--name`, e.g. `KeyCmdX`, so both don't shorten to the same slot name `keycmd`).<br>History: before the size-trimmed build options, extkbd images were 1,970,928 / 1,984,608 bytes and did not fit the 1.9 MB slot, so the `keycmd` slot in the partition table had to be enlarged to `0x200000` and written with esptool; that is no longer needed — just use the Launcher.
+
+**Step 1: wire it up and turn the switch on** (figure 5-4 bottom ①②③). `Fn+Tab` for the menu → `3` INFO → press **`h`**. The INFO row changes with state (figure 5-5):
+
+| Screen text | Meaning |
+| --- | --- |
+| `ExtKbd n/a (extkbd build)` | This is the default firmware; no external keyboard — flash the extkbd build |
+| `ExtKbd OFF h:toggle USB host` | extkbd build, Host mode off (normal state) |
+| `ExtKbd ON  kbd=0 keys=0 h:off` (amber) | Host started, no USB keyboard enumerated yet (check adapter / cable) |
+| `ExtKbd ON  kbd=1 keys=N h:off` (green) | USB keyboard enumerated, `kbd=1`; `keys` is the count of received keys |
+| `ExtKbd kbd=0 BLE in 11s h:off` (amber) | Entered Host automatically at boot because `pref=1`; falls back if no USB keyboard appears within 12 s (see below) |
+
+![ExtKbd status row states and the 12-second fallback timeline](/media/2026/12/keycmd-manual-27-extkbd-states.webp)
+
+*Figure 5-5: the five states of the INFO page `ExtKbd` row (redrawn with the exact on-screen colours) and what they mean; at the bottom is the 12-second fallback timeline when `pref=1` auto-enters Host at boot — enumerate a keyboard within 0–12 s and it turns green; with no keyboard at 12 s `pref` is cleared to 0 and the device reboots back to BLE + serial mode.*
+
+- Pressing `h` to turn it on: stores `pref=1` in NVS, **stops BLE scanning and disconnects the KeyMod** (the KeyMod's BLE must now be free for the phone's KeyCmd app), starts USB Host and switches to an INFO menu page that works without a KeyMod link.
+- Pressing `h` again: stores `pref=0` and **reboots automatically** back to normal BLE + USB serial mode (USB Host cannot hand the USB-C port back to serial without a reboot).
+
+**Step 2: connect the phone's KeyCmd app to the KeyMod and type.** After the phone is connected to the KeyMod, first open the target text field from the menu (`5` AGENT → `s` to `LLM config` → `Enter` → select `API Key` → `Enter`), then type on the phone. The external keyboard is a full keyboard: letters, digits, symbols, `Enter`, `Esc`, `Backspace`, `Tab`, `Del`, space and arrows all work; `Ctrl` / `Shift` / `Alt` work as on the built-in keyboard, right `Alt` equals `Opt`, and `Win`/`Cmd` (GUI) equals the built-in `Fn` — so **`GUI+Tab` is `Fn+Tab`**, toggling menu ↔ HID passthrough (inside the menu when ExtKbd is on and there is no KeyMod link). On menu navigation pages it is fully equivalent to the built-in keyboard: `5` Agent, `w`/`s` to select, `Enter` to open/edit.
+
+**Auto-start at boot and the 12-second fallback (anti-lockout)**: with `pref=1` every boot enters Host mode automatically. If no USB keyboard is on the USB-C port at that moment (e.g. the KeyMod is still plugged into the computer), BLE isn't scanning and the USB serial port is gone too — neither side is reachable. So there is a guard: **if no USB keyboard is enumerated within 12 s of the auto-start at boot, `pref` is cleared to 0 and the device reboots back to BLE + USB serial mode**; during those 12 s the screen shows an amber countdown. Once a keyboard has been enumerated (`kbd=1`), unplugging it later does not fall back; **turning it on manually with `h` never triggers the auto-fallback**.
+
+**Limits and caveats**:
+
+- While Host mode runs, the USB-C port is the Host port: **the USB-C serial console, the `llm_bridge.py` serial fallback and esptool flashing are all unavailable** (turn it off with `h` on the INFO page first, or plug USB-C back into the computer). Turning it off with `h` reboots; measured: after a warm reboot from Host mode the USB-Serial-JTAG port only re-enumerates after **physically unplugging and replugging USB-C once**.
+- With ExtKbd on it is **normal** that the Cardputer itself can't scan the KeyMod: the KeyMod has only one BLE central slot, reserved for the phone app.
+- On the HID passthrough page external-keyboard keys are dropped (not forwarded to the KeyMod); to type on the target host use the built-in keyboard, or let the phone KeyCmd app talk to the KeyMod directly.
+- **Don't type blind on the INFO page**: there `h` is the ExtKbd switch (it reboots), `w` opens the web keyboard page, `z` pops the sleep confirmation (then `Enter` sleeps), and letters like `s`/`e`/`q` are commands. Only after entering a text field edit do letters become text input.
+- Cost: the extkbd build uses ~32 KB more static RAM (98 KB → 130 KB) and ~67 KB more flash, so the heap margin with BLE + WiFi + TLS all active is smaller (serial `~extkbd` shows `heap=` / `max=`); it only drives HID keyboard interfaces that enumerate with the boot protocol.
+
+> **Verification status (2026-12-30, real hardware + bench)**: verified — the extkbd firmware boots normally (`~extkbd` → `hw=1`); the full input path was verified with injected USB HID reports (`GUI+Tab` into the menu → `5` Agent → open LLM config, edit API URL → type `abC -=` → `Backspace` → `Esc` cancel); `~extkbd on` stores `pref=1`, stops BLE, starts Host and makes the USB-C serial port disappear (as expected), while the WiFi web keyboard stays reachable; the 12-second no-keyboard auto-fallback works ( `pref` cleared to 0, reboots to BLE mode, BLE reconnects to the KeyMod, serial recovers after one physical replug). **Not yet tested**: real-hardware enumeration of the KeyMod through an OTG adapter (the INFO page should turn green `ExtKbd ON  kbd=1`) and typing from the phone app through it into KeyCmd — that path will be verified once an adapter is physically attached.
+
+### 5.3 Choosing between the two
+
+- **You only want to paste WiFi passwords / API keys / SSH passwords / long tasks and only have a phone at hand**: use **5.1 phone web keyboard**. No extra hardware, included in the default firmware; requires the Cardputer to be on WiFi already (the very first WiFi setup still needs the built-in or an external keyboard).
+- **You need menu keys, terminal commands, or there is no WiFi on site**: use **5.2 USB external keyboard**. Costs an OTG adapter + the `extkbd` firmware, and there is no USB serial while it is on.
+- **Both can be used together** (extkbd build): Host mode doesn't affect WiFi, so the web keyboard's `/w/<token>` keeps working; but both entries live on the INFO page — `w` opens the web keyboard page, `h` toggles ExtKbd — so check which page you are on before pressing keys.
+
+---
+
+## 6. HID passthrough and the mouse
+
+### 6.1 Keyboard passthrough
+
+On the `HID PASSTHROUGH` screen (see figure 1-3), keys pressed on the Cardputer go over Bluetooth to the KeyMod, which emulates a USB keyboard for the target host. Combos such as `Ctrl`, `Opt`, `Fn`, `Shift` follow the Cardputer key positions. **How to verify**: with the KeyMod connected, put the cursor in a text editor on the target host and type a sentence on the Cardputer — if it appears, the link works.
+
+### 6.2 Mouse control (three ways)
+
+![Three ways to control the mouse](/media/2026/12/keycmd-manual-13-mouse-modes.webp)
+
+*Figure 6-1: the three ways into the mouse layer and when each suits you.*
+
+**Way ①: press `G0` once to latch mouse mode**
+
+1. Press the `G0` button on the side of the case once; the big text `MOUSE LAYER` appears on screen (real screenshot in figure 6-2 below).
+2. Tilt the device; the gyroscope moves the pointer.
+3. `Ctrl` = left button, `Opt` = right button; `z`/`x`/`c` = left / right / middle button; `w`/`s` = wheel up / down.
+4. Press `G0` again to leave; `Fn+Tab` back to the menu also leaves it.
+
+**Way ②: quick double-click `G0` to centre the pointer**
+
+- Press `G0` twice quickly to send an absolute mouse report that snaps the pointer to the centre of the target's screen (works on Windows; macOS ignores absolute mouse reports — that's OS behaviour). It does not change the mouse-mode latch state.
+
+**Way ③: hold `Fn+Ctrl` (or hold `Opt`) for a temporary mouse layer**
+
+- While held: `;` `,` `.` `/` (the Fn-layer arrow keys) move the pointer, tilting the device also moves it; `z`/`x`/`c` click; `w`/`s` scroll the wheel.
+- Releasing the keys immediately returns to normal typing — no mode switch needed, handy for a quick pointer nudge.
+
+![Mouse layer real screenshot](/media/2026/12/keycmd-manual-shot-mouse-layer.webp)
+
+*Figure 6-2: real mouse-mode screenshot: the top shows `KM -55dB`, big text `MOUSE LAYER`, and the hint `Ctrl:L  Opt:R  z/x/c:left/mid/right  w/s:wheel` below.*
+
+### 6.3 Sensitivity and direction (advanced)
+
+Type these commands in the serial console (stored in NVS, persistent across reboots):
 
 ```text
-~gyro sens <1-100>     设置灵敏度（默认 14 像素/度）
-~gyro inv x            翻转 X 轴方向
-~gyro inv y            翻转 Y 轴方向
+~gyro sens <1-100>     set sensitivity (default 14 px/degree)
+~gyro inv x            flip the X axis
+~gyro inv y            flip the Y axis
 ```
 
 ---
 
-## 6. MACRO：宏
+## 7. MACRO: macros
 
-![宏流程与语法](/media/2026/12/keycmd-manual-14-macro-flow.webp)
+![Macro flow and syntax](/media/2026/12/keycmd-manual-14-macro-flow.webp)
 
-*图 6-1：宏的加载、选择、运行、维护流程，以及示例脚本和常用语法。*
+*Figure 7-1: the load, select, run and maintain flow for macros, plus an example script and common syntax.*
 
-**手把手运行一次内置宏**：
+**Running a built-in macro, step by step**:
 
-1. 按 `Fn+Tab` 进菜单，再按 `2` 切到 `MACRO` 页。
-2. 用 `w`/`s` 移动选中项（内置 17 个演示宏，见下表）。
-3. 按 `Enter` 运行，屏幕显示进度条逐步执行。
-4. 想中止按 `x`；按 `l` 重新加载脚本；按 `t` 运行自检。
+1. Press `Fn+Tab` for the menu, then `2` for the `MACRO` page.
+2. Move the selection with `w`/`s` (two built-in macros: `hello`, `terminal`).
+3. Press `Enter` to run; a progress bar shows the steps executing.
+4. To abort press `x`; press `l` to reload scripts; press `t` to run the self-test.
 
-**内置 17 个演示宏**（都只做锁屏、打开应用、截图、调音量这类安全操作，不会删除或关闭任何东西）：
+**Using your own scripts**: insert a FAT32 microSD card into the Cardputer, create a `/macros/` directory on it and save scripts as `*.txt` (e.g. `/macros/hello.txt`); after pressing `l` to reload they appear in the list. Without a card only the built-in macros are available. (Note: the microSD read path is implemented but has not yet been tested with a card in a real sample.)
 
-| 平台 | 宏名 | 作用 |
-| --- | --- | --- |
-| 通用 | `hello` | 打字 `Hello from KeyCmd!` 并回车 |
-| 通用 | `terminal` | 打开 Linux 桌面终端并执行 `uname -a` |
-| 通用 | `mute` / `volup` / `voldown` | 静音 / 音量加 / 音量减 |
-| macOS | `mac-lock` | 锁屏（Ctrl+Cmd+Q） |
-| macOS | `mac-terminal` | 用 Spotlight 打开 Terminal |
-| macOS | `mac-browser` | 用 Spotlight 打开 Safari |
-| macOS | `mac-shot` | 全屏截图到桌面（Cmd+Shift+3） |
-| Windows | `win-lock` | 锁屏（Win+L） |
-| Windows | `win-terminal` | 用 Win+R 运行 `cmd` |
-| Windows | `win-browser` | 用 Win+R 运行 `msedge` |
-| Windows | `win-shot` | 截图工具（Win+Shift+S） |
-| Windows | `win-files` | 打开资源管理器（Win+E） |
-| Linux | `linux-lock` | 锁屏（Super+L） |
-| Linux | `linux-terminal` | 打开终端（Ctrl+Alt+T） |
-| Linux | `linux-shot` | 截图（PrtSc） |
-
-> **输入法提示**：打字类宏（`mac-terminal`、`mac-browser`、`win-terminal`、`win-browser`）需要在目标机处于**英文输入源**时运行（一般默认就是英文，保持不变即可）。中文输入法开着时，`type` 发出的字母会被输入法当成拼音组字，后面的 `key enter` 只是确认候选词，应用不会启动。遇到这种情况请先在目标机上手动切到 ABC/英文输入法（Windows 切到英文键盘）再重试；固件只发送按键码，不提供切换输入法的宏，以免把原本英文的输入源切走。纯组合键宏（锁屏、截图、媒体键）不受输入法影响。
-
-**用自己的脚本**：把 FAT32 格式的 microSD 卡插入 Cardputer，在卡上建 `/macros/` 目录，把脚本存成 `*.txt`（例如 `/macros/hello.txt`），按 `l` 重新加载后就会出现在列表里。SD 里的宏和内置宏会**一起列出**（SD 优先）；同名宏（如 `/macros/mac-lock.txt`）会覆盖内置宏，显示名去掉 `.txt` 后缀。
-
-**宏语法**（每行一条，`#` 开头是注释）：
+**Macro syntax** (one command per line, lines starting with `#` are comments):
 
 ```text
-# 示例：打开终端并输入命令
+# Example: open a terminal and type a command
 key ctrl+alt+t
 delay 800
 type echo hello from keycmd
 key enter
 ```
 
-| 语法 | 作用 |
+| Syntax | Effect |
 | --- | --- |
-| `type <文本>` | 输入 ASCII 文本 |
-| `key <组合>` | 按一个键：`key enter`、`key ctrl+alt+t`、`key shift+f5` |
-| `down <修饰键>` / `up <修饰键>` | 按住 / 松开 Ctrl、Shift、Alt、GUI |
-| `delay <毫秒>` | 等待 |
-| `mouse move <dx> <dy>` | 相对移动鼠标 |
-| `mouse click left\|right\|middle` | 点击一次（也可 `mouse down` / `mouse up`） |
-| `wheel <n>` | 滚轮滚动（正数向上，负数向下） |
-| `media <名称>` | 媒体键：`volup`、`voldown`、`mute`、`playpause`、`next`、`prev`、`stop`、`brightup`、`brightdown` 等 |
+| `type <text>` | Type ASCII text |
+| `key <combo>` | Press one key: `key enter`, `key ctrl+alt+t`, `key shift+f5` |
+| `down <modifier>` / `up <modifier>` | Hold / release Ctrl, Shift, Alt, GUI |
+| `delay <ms>` | Wait |
+| `mouse move <dx> <dy>` | Move the mouse relatively |
+| `mouse click left\|right\|middle` | One click (also `mouse down` / `mouse up`) |
+| `wheel <n>` | Scroll the wheel (positive up, negative down) |
+| `media <name>` | Media keys: `volup`, `voldown`, `mute`, `playpause`, `next`, `prev`, `stop`, `brightup`, `brightdown`, etc. |
 
 ---
 
-## 7. INFO：状态与媒体键
+## 8. INFO: status, media keys and back to M5Launcher
 
-![INFO 页标注](/media/2026/12/keycmd-manual-15-info-annotated.webp)
+![INFO page annotations](/media/2026/12/keycmd-manual-15-info-annotated-v2.webp)
 
-*图 7-1：INFO 页实机截屏与编号说明。*
+*Figure 8-1: real INFO page screenshot with numbered descriptions.*
 
-| 编号 | 显示 | 说明 |
+| No. | Display | Description |
 | --- | --- | --- |
-| ① | `KeyMod fw6  USB:ON  LED:0/0/0` | KeyMod 上报的固件版本、被控 USB 状态、LED 状态 |
-| ② | `BLE-Eth v1 c2 f246 [Tun SSH Ack Win]` | BLE-Eth 能力四元组：版本、最大连接数、最大分片、四项能力标志；SSH 依赖它，缺少时升级 KeyMod 固件 |
-| ③ | `Saved target 192.168.20.2:22 OFF` | 保存的默认 SSH 目标与端口，后面的 OFF 是当前状态 |
-| ④ | `BLE bond : 1 / 8 slot(s) used` | 已占用的 BLE 配对槽位 / 总数；按 `s` 重新查询 |
-| ⑤ | `ECM IP : press e to query` | 按 `e` 查询 BLE-Eth 网络链路信息 |
-| ⑥ | 底部提示行 | 媒体键：`-`/`=` 音量减/加，`0` 静音，`p` 播放/暂停，`[`/`]` 上一曲/下一曲，`k`/`j` 亮度加/减 |
+| ① | `KeyMod fw6  USB:ON  LED:0/0/0` | KeyMod firmware version, target USB state and LED state, as reported by the KeyMod |
+| ② | `BLE-Eth v1 c2 f246 [Tun SSH Ack Win]` | BLE-Eth capability tuple: version, max connections, max fragment, four capability flags; SSH depends on it — if missing, update the KeyMod firmware |
+| ③ | `Saved target 192.168.20.2:22 OFF` | Saved default SSH target and port; the trailing OFF is the current state |
+| ④ | `BLE bond : 1 / 8 slot(s) used` | Used / total BLE pairing slots; press `s` to query again |
+| ⑤ | `ECM IP : press e to query` | Press `e` to query BLE-Eth network link info |
+| ⑥ | Bottom three hint lines | Line 1: `s` pairing slots, `e` BLE-Eth info, `-`/`=` volume down/up, `0` mute; line 2: `p` play/pause, `[`/`]` previous/next track, `k`/`j` brightness up/down; line 3: `h:ext` toggles the USB external keyboard (extkbd build), `w:web kbd` opens the phone web keyboard page, `z:sleep->launcher` deep-sleeps for 2 s then wakes into the M5Launcher bootscreen (see 8.1) |
+| ⑦ | `ExtKbd OFF h:toggle USB host` | External keyboard (USB Host) status row: `OFF` not on; `ON kbd=1 keys=N` USB keyboard enumerated; `ON kbd=0` not enumerated yet; boot countdown `ExtKbd kbd=0 BLE in Ns`; default firmware shows `ExtKbd n/a (extkbd build)` (see 5.2) |
+| ⑧ | `Web keyboard (phone browser)` | The web keyboard page shown full-screen after pressing `w`: large IP and `/w/<token>`, request counters, currently focused text field; press `w` or `Esc` to return (see 5.1) |
+| ⑨ | `Sleep -> M5Launcher` confirmation | Amber-bordered confirmation box after pressing `z`: `2 s black, then the Launcher bootscreen appears.`, `Enter: sleep   Esc: cancel`, footer `deep sleep 2 s -> wake into Launcher`; press `Enter` to sleep, `Fn+Esc` or any other key cancels (see 8.1) |
 
-按 `1`–`5` 可直接切到其他页面；菜单模式下按这些媒体键只影响被控主机，不会改变 Cardputer 自己的音量。
+Press `1`–`5` to jump directly to another page; in menu mode these media keys only affect the target host and do not change the Cardputer's own volume. `h` only works on the extkbd firmware; `w` (web keyboard page) and `z` (deep-sleep back to the bootscreen) exist in both builds.
+
+### 8.1 Back to M5Launcher: the deep-sleep entry (new 2026-12-30)
+
+![Back to M5Launcher: deep-sleep entry on the INFO page](/media/2026/12/keycmd-manual-32-sleep-launcher.webp)
+
+*Figure 8-2: on the INFO page press `z` → `Enter`; after 2 s of deep sleep the device wakes, passes through the M5Launcher bootscreen and either enters the Launcher menu or returns to KeyCmd automatically. ① The confirmation box is a real screenshot; ② the sleeping screen and ③ the bootscreen are redrawn from the on-screen text and serial output (not photographs); at the bottom is the measured serial log of `~sleep 1500`.*
+
+**Why it is needed**: the M5Launcher bootscreen is shown by the Launcher's boot hook only on **power-on** or **wake from deep sleep** (reset reason 12, `ESP_RST_DEEPSLEEP`); an ordinary reboot from inside KeyCmd (serial `reboot`, or the reboot triggered by toggling ExtKbd with `h`) is a soft reset, so the Launcher does not appear and the device goes straight back to KeyCmd (see section 11 and the FAQ). To get into the Launcher menu to install or switch apps you used to have to unplug and replug USB-C to power-cycle; now two keypresses on the INFO page do it.
+
+**How to use it (both firmware builds)**:
+
+1. `Fn+Tab` for the menu → press `3` for the INFO page.
+2. Press `z`; an amber-bordered confirmation box `Sleep -> M5Launcher` pops up (figure 8-2 ①). Press `Enter` to proceed; press `Fn+Esc` (or any other key) to cancel and return to the INFO page.
+3. After `Enter` the screen shows `SLEEPING...`; after about 0.35 s the backlight turns off (the screen looks completely black) and 2 s later the timer wakes the device. The serial port first prints `[sleep] 2000 ms -> deep sleep; wake is a deep-sleep reset (M5Launcher bootscreen)`; the USB serial port disappears during deep sleep and re-enumerates after wake-up.
+4. Wake-up is a **deep-sleep reset**: route A (with M5Launcher) therefore passes through the Launcher bootscreen first (figure 8-2 ③). What you press during those 5 seconds decides what happens:
+
+| Within the 5 s bootscreen | Result |
+| --- | --- |
+| Press `Enter` or `G0` (side button) | Enters the **Launcher menu**: `w`/`s` select an app, `Enter` starts it; you can also upgrade KeyCmd or install other apps here |
+| Press a digit `1`–`9` | Starts the app in that slot directly (when several apps are installed) |
+| Press any other key | With a single app installed (usually just KeyCmd) it starts straight away; with several apps an app picker appears |
+| Press nothing | After 5 s the current boot entry starts automatically, i.e. KeyCmd in the `keycmd` slot |
+
+**Route B (standalone)** has no Launcher: after wake-up it goes straight back to KeyCmd, which is the same as a reboot.
+
+**Measured (2026-12-30, M5Launcher 3.1.0, default and extkbd builds)**:
+
+| Item | Result |
+| --- | --- |
+| Deep-sleep trigger → serial `[sleep] ...` | Printed immediately (`1500 ms` for `~sleep 1500`) |
+| Wake-up → bootscreen first line `Press the button to enter the Launcher!` | About 1.06 s (measured with `~sleep 1500`) |
+| Bootscreen window | 5 s (`bootTimer` defaults to 4); during the window `Press the button to enter the Launcher!` is printed again about every 0.5 s |
+| No key pressed → back to KeyCmd | About 6.5 s; the serial port shows `[boot] Turned on because (1= POWERON_RESET or 5==ESP_RST_DEEPSLEEP) --> 12` and `[boot] KeyCmd v1.0.0 (default build)` (`(extkbd build)` for the extkbd image) |
+| Entering the Launcher menu | Verified on the bench rig: sending the serial command `nav SelPress` about every 150 ms from the moment the first bootscreen line appears enters the menu and stays there (shows `Type 'help' for Serial commands.`, `Backing: Folder = /`) without auto-booting after 5 s; pressing `Enter`/`G0` on the device follows the same `SelPress` path (`check(SelPress)`), not yet pressed by hand |
+| Settings and reconnection | NVS preserved (WiFi / LLM / SSH profiles / pairing); after wake-up KeyMod reconnects automatically (`[km] bonding done ok=1`) |
+
+**Notes**:
+
+- `z` only works on the INFO page in menu mode; on the HID passthrough page `z` just sends the letter `z` to the target host.
+- During deep sleep the backlight is off and the panel keeps the last frame, which is why the screen looks black; after wake-up brightness returns to normal (70).
+- The USB-C serial port disappears during deep sleep and re-enumerates after wake-up: serial tools on the computer / `lc_upload.py` / bench scripts have to reopen the serial port (on macOS the device name may change; check `ls /dev/cu.usbmodem*`).
+- Bench scripts that want to enter the Launcher menu on the bootscreen: the serial command `nav SelPress` is level-triggered and the Launcher's input task clears the flag about every 75 ms, so sending it once or in a quick burst usually does nothing; repeat it as in the table above. On the device simply press `Enter` or `G0`.
+- The serial console has an equivalent command `~sleep [ms]` (default 2000 ms, range 200–60000) that deep-sleeps directly without a confirmation box; bench tests use something like `~sleep 1500` to shorten the black-screen time, see section 12.
 
 ---
 
-## 8. SSH：通过 KeyMod 的 BLE-Eth 隧道连终端
+## 9. SSH: terminal over the KeyMod BLE-Eth tunnel
 
-![SSH 流程与终端操作](/media/2026/12/keycmd-manual-16-ssh-flow.webp)
+![SSH flow and terminal operation](/media/2026/12/keycmd-manual-16-ssh-flow.webp)
 
-*图 8-1：SSH 连接流程、终端键位速查，以及本地回显终端实机截图。*
+*Figure 9-1: the SSH connection flow, the terminal key quick reference, and a real screenshot of the local echo terminal.*
 
-**前提**：KeyMod 固件支持 BLE-Eth 隧道（否则提示 `SSH unavailable — KeyMod fw lacks BLE-Eth tunnel (reply 0xD0). Update KeyMod firmware for SSH.`）；被控主机（或可达的网络）开着 sshd。只支持密码认证，不支持密钥登录。
+**Prerequisite**: KeyMod firmware that supports the BLE-Eth tunnel (otherwise it shows `SSH unavailable — KeyMod fw lacks BLE-Eth tunnel (reply 0xD0). Update KeyMod firmware for SSH.`), and sshd running on the target host (or somewhere reachable on the network). Only password authentication is supported; key login is not.
 
-### 8.1 填写连接信息
+### 9.1 Filling in the connection details (the form has 7 rows)
 
-![SSH 表单实机截图](/media/2026/12/keycmd-manual-shot-ssh-form.webp)
+![SSH form annotations: Prof and OS rows](/media/2026/12/keycmd-manual-28-sshprof-form-annotated.webp)
 
-*图 8-2：SSH 页实机截图：4 个字段 + 2 个按钮，底部是按键提示。*
+*Figure 9-2: SSH form annotations (real screenshot, demo profile 10.0.0.x). ① top status `ready`; ② the `Prof` row = the profile currently being edited; ③ the four text boxes `Host / Port / User / Pass`; ④ the `OS` row = target OS type (Enter cycles); ⑤ the `Connect` row = one-key connect; ⑥ the footer key hints change with the selected row.*
 
-1. 按 `Fn+Tab` 进菜单，再按 `4` 切到 `SSH` 页。
-2. 用 `w`/`s` 选择字段，按 `Enter` 进入编辑：
-   - **Host / Port / User / Pass**：默认 `192.168.20.2`、`22`、`root`，密码为空；填好后自动保存到 NVS，下次开机还在。
-   - 编辑时：`Enter` 完成，`Fn+Esc` 取消并还原，`Backspace` 删除字符。
-3. 选 `Connect` 按 `Enter`，或直接在页面按 `c` 发起连接。
-4. 本地回显测试：在 SSH 页按 `o`，不需要 KeyMod，进入纯本地终端自测（见图 8-1 左下）。
+1. Press `Fn+Tab` for the menu, then `4` to switch to the `SSH` page. From top to bottom the form is **six rows `Prof / Host / Port / User / Pass / OS` + the `Connect` row**; the first row `Prof` shows "current profile number/total  user@host".
+2. Use `w`/`s` to select a row; `Enter` does different things per row:
+   - **Host / Port / User / Pass**: enter editing (`Enter` finishes, `Fn+Esc` cancels and restores, `Backspace` deletes a character). Changes are written back to the current profile and saved to NVS when you press `Enter` to confirm, so they are still there at the next power-on.
+   - **OS**: not a text box; each press of `Enter` cycles the target OS type: `Linux → Windows → macOS → BSD → Other → Linux`, with the current value shown in green.
+   - **Prof**: opens the profile list (see 9.2); **Connect**: connects directly.
+   - Defaults: Host `192.168.20.2`, Port `22`, User `root`, Pass empty, OS `Linux`.
+3. Select `Connect` and press `Enter`, or press `c` on the page to start the connection.
+4. Local echo test: press `o` on the SSH page; no KeyMod is needed, it enters a purely local terminal for self-testing (see the lower left of figure 9-1). Note that it closes any existing SSH session first.
+5. When the password is long and complex, don't peck it out on the thumb keyboard: use the phone web keyboard from section 5 (`field:` shows `SSH password`) or the USB external keyboard. The `Prof` and `OS` rows are not text boxes, so just use the built-in keyboard to switch them.
 
-> 密码是明文保存在设备 NVS 里的（ESP32 常见做法），请妥善保管设备。
+> The password is stored in plain text in the device NVS (common ESP32 practice); look after the device.
 
-### 8.2 连接与终端操作
+### 9.2 SSH profiles: multiple accounts + target OS type (new 2026-12-30)
 
-1. 发起连接后，顶部状态依次显示：`SSH:tunnel…` → `SSH:handshake` → `SSH:auth` → `SSH:opening` → `SSH:CONNECTED`。
-2. 终端屏幕 40 列 × 15 行，支持 VT100/ANSI（16 色、光标、清屏、备用屏幕等，`vim`/`htop` 可运行）；256 色/真彩色自动映射到最近的颜色；主屏幕历史保留最近 128 行。
-3. 普通按键直接发给远端 shell；`Ctrl+]` 隐藏终端视图但保持会话；`Fn+Esc` 取消连接 / 关闭并返回表单。
-4. **滚动回看**：`Opt+↑/↓` 或 `Opt+w/s` 逐行滚动，`Opt+←/→` 或 `Opt+a/d` 翻页，`Opt+Enter` 回到最新（有新输出也会自动回到底部）；回看时右侧有琥珀色滚动条。
-5. **Opt 模式切换**：默认 `scroll`（Opt 当滚动键用）；在终端视图按 `Fn+Opt` 切到 `remote` 模式，此时 Opt 作为 Alt 键发给远端（如 `Opt+方向键`、`Opt+Enter`），顶栏显示 `O>R`；重启恢复为 `scroll`。
+One Cardputer often has to reach several machines: the Mac mini at home, a Linux server in the lab, a Windows box, a router... The SSH page used to store only one set of credentials, so every change of machine meant filling it all in again. Now the SSH page can **store up to 8 profiles**, each holding `Host / Port / User / Pass` and a **target OS type**; press `p` (or use the `Prof` row) to open the list and switch or connect in one go. The old single configuration automatically becomes profile 1 after the upgrade — nothing to re-enter.
 
-### 8.3 本地回显自测
+**First look at the four-step flow (figure 9-3)**: go to the SSH page → press `p` to open the profile list → `w/s` select a profile, `Enter` connects → to change it press `e` to go back to the form, then `Enter` on the `OS` row cycles the OS type.
 
-在 SSH 页按 `o` 进入本地回显终端（不需要 KeyMod），可输入以下命令后按 `Enter`：
+![SSH profiles four-step flow](/media/2026/12/keycmd-manual-29-sshprof-steps.webp)
 
-| 命令 | 作用 |
+*Figure 9-3: the SSH profiles four-step flow (real screenshots + numbered hints; follow the ①→②→③→④ arrows; screenshots use the demo profile 10.0.0.x). ① Press `4` for the SSH page and `w/s` to select the `Prof` row; ② press `p` (or `Enter`) to open the `SSH profiles` list; ③ `w/s` select a profile, `Enter` or `c` connects to it directly; ④ `e` loads it into the form for editing; select the `OS` row and press `Enter` to cycle the target OS type (Linux → Windows in the figure).*
+
+#### The profile list (opened with `p`)
+
+![SSH profile list annotations](/media/2026/12/keycmd-manual-30-sshprof-list-annotated.webp)
+
+*Figure 9-4: SSH profile list annotations. ① Title `SSH profiles 7/8` = 7 stored / 8 maximum; ② `p/Esc:back` at the top right returns to the form; ③ each row `number user@host[:port]` (port 22 is omitted); ④ green text on the right = target OS type; ⑤ the `>` highlighted row is the cursor; ⑥ footer key hints (before deleting it turns amber: `Press d again: delete #N`).*
+
+| Key | Where | Effect |
+| --- | --- | --- |
+| `w` / `s` | Form / list | Move the cursor; in the list it cycles, paging automatically beyond 6 entries |
+| `Enter` | Form | `Prof` row opens the list · `OS` row cycles the OS type · `Host/Port/User/Pass` starts editing · `Connect` row connects |
+| `Enter` or `c` | List | Select and connect that profile (also makes it the current profile and switches to the terminal view) |
+| `e` | List | Load the selected profile into the form and make it current (returns to the form page where you can keep editing) |
+| `n` | List | Copy the current form into a **new profile** (the form then shows the new profile; edit it and connect); when 8 exist it shows `Profiles full (8)` |
+| `d` twice in a row | List | Deletes the selected profile only if pressed twice within 3 s: the first press shows `Press d again: delete #N` in the footer, the second deletes it and shows `Deleted #N` |
+| `p` / `Esc` | Form / list | In the form opens the list; in the list returns to the form |
+| `c` | Form | Connect using the current profile (same as selecting the `Connect` row and pressing `Enter`) |
+| `o` | Form | Local echo self-test (no KeyMod needed, but closes any existing SSH session first) |
+
+> Pressing `Enter`/`c` on a profile in the list also makes it the "current profile" and writes it back into the form (the `Prof` row and Host/Port/User/Pass/OS all switch to it) — so a profile you have connected to before can be reconnected later just by pressing `c`.
+
+#### Target OS type (Linux / Windows / macOS / BSD / Other)
+
+- On the form's `OS` row, `Enter` cycles: `Linux → Windows → macOS → BSD → Other → Linux`; the green label on the right of the list is this value (stored in NVS as `linux / win / mac / bsd / other`).
+- Its purpose is to **tell the Agent planner what system this machine runs**: the current profile's `user@host:port (OS: label)` is sent to the model as part of the prompt on connect, so that `ssh` steps write commands in that system's syntax (e.g. `pbcopy` on macOS, PowerShell/cmd syntax on Windows). **Typing commands by hand in the terminal is unaffected**, and it does not affect whether the connection works.
+- The single SSH configuration saved by an older version automatically becomes profile 1 after the first upgrade, with OS defaulting to `linux`; change it to match the real system (e.g. `macOS` for a Mac mini).
+
+#### Where it is stored and when it is saved
+
+- Profiles live in the device NVS namespace `kmprof` (each with a set of `host/port/user/pass/os`; strings are truncated to 40 characters, an invalid port falls back to 22) and **survive reboots**; they share the same NVS partition as the WiFi / LLM settings. The original single form (`sshHost/sshPort/sshUser/sshPass` in `kmcomp`) keeps being kept in sync with the current profile's values.
+- **Saved as soon as you change it**: confirming a field with `Enter`, cycling the `OS` row, selecting a profile in the list and creating one with `n` all write back immediately and print `[sshprof] update …` / `[sshprof] add …`; there is no separate "save" button. Cancelling halfway through an edit with `Fn+Esc` restores the old value and leaves the profile unchanged.
+- Like other settings, the password is **stored in plain text in NVS**; the UI always shows `******` and the input is only visible while editing. Profiles are stored on this Cardputer only and are never uploaded with WiFi / LLM requests.
+- Serial debugging: the `~sshprof` family of commands in section 12 prints the profile list (showing only password lengths) and can add / select / delete / change OS / clear.
+
+#### extkbd firmware: WiFi automatically "steps aside" when connecting SSH
+
+![Profile keys, OS types and the extkbd WiFi hand-over](/media/2026/12/keycmd-manual-31-sshprof-keys-os-extkbd.webp)
+
+*Figure 9-5: left: key quick reference and storage notes for the form / list; top right: the 5 target OS labels with their ids; bottom right: the timeline of WiFi automatically stepping aside when the extkbd build connects SSH (session init fails → WiFi stops → wait ~2 s and retry → connected → WiFi restored automatically when the session ends).*
+
+The extkbd firmware adds the USB Host stack (about 33 KB more static RAM), so with WiFi on only about 37 KB of heap is left, while libssh2 needs ~36 KB of heap to set up a session, and requesting it directly fails. So when you press `c` (or `Enter` on Connect), if `libssh2` fails to allocate, the extkbd build **stops WiFi automatically** (the phone web keyboard pauses), waits up to about 2.5 s for the driver and web server to release their buffers, and tries once more — measured to work, with the log showing `[ssh] session_init ok: free=68880 maxblock=28660 (wifi dropped)` while connected. When the session ends (`o` closes it, the remote `exit`, or a disconnect) WiFi is restored automatically and the web keyboard listens again (`/w/<token>` may change to a new value — check the INFO page). **The default build has enough heap headroom (~67 KB), needs no hand-over, and can use the WiFi web keyboard and SSH at the same time.** When either build fails it reports `Low RAM for SSH` in the status bar.
+
+> **Verification status (2026-12-30, real hardware + bench)**: verified — the first upgrade automatically migrates the old form to profile 1 (`n=1 active=0`, password length preserved); adding up to 8 works and a 9th shows `Profiles full (8)`; list scrolling / selecting / `e` loading / `n` copying / `d` twice to delete / `OS` cycling / `Esc` cancelling a Host edit without changing the profile all pass; profiles and the current profile survive a hard reset (`[sshprof] load n=1 active=0`); the default build on real hardware connects to `<user>@192.168.20.2` (macOS zsh) successfully and the OS label is passed along in the Agent prompt; the extkbd build was measured doing "stop WiFi → retry → Connected → restore WiFi and resume web keyboard listening after closing". **Not yet tested**: operating the list with real fingers on the device (so far verified with bench key injection), and the end-to-end effect of the Agent generating `ssh` commands for Windows / BSD targets.
+
+### 9.3 Connecting and terminal operation
+
+1. After starting a connection the top status shows in order: `SSH:tunnel…` → `SSH:handshake` → `SSH:auth` → `SSH:opening` → `SSH:CONNECTED`.
+2. The terminal screen is 40 columns × 15 rows and supports VT100/ANSI (16 colours, cursor, clear screen, alternate screen, etc.; `vim`/`htop` work); 256-colour/true colour is mapped to the nearest colour automatically; the main screen keeps the last 128 lines of history.
+3. Normal keys go straight to the remote shell; `Ctrl+]` hides the terminal view but keeps the session; `Fn+Esc` cancels the connection / closes and returns to the form.
+4. **Scrollback**: `Opt+↑/↓` or `Opt+w/s` scroll line by line, `Opt+←/→` or `Opt+a/d` page up/down, `Opt+Enter` jumps back to the latest output (new output also returns to the bottom automatically); while scrolled back there is an amber scrollbar on the right.
+5. **Opt mode switch**: the default is `scroll` (Opt acts as the scroll key); in the terminal view `Fn+Opt` switches to `remote` mode, where Opt is sent to the remote as the Alt key (e.g. `Opt+arrow keys`, `Opt+Enter`) and the top bar shows `O>R`; a reboot restores `scroll`.
+
+### 9.4 Local echo self-test
+
+Press `o` on the SSH page to enter the local echo terminal (no KeyMod needed); type these commands and press `Enter`:
+
+| Command | Effect |
 | --- | --- |
-| `help` | 显示帮助 |
-| `status` | 查看终端状态 |
-| `clear` | 清屏 |
-| `echo <text>` | 回显一行文本 |
+| `help` | Show help |
+| `status` | Show terminal status |
+| `clear` | Clear the screen |
+| `echo <text>` | Echo a line of text |
 
-按 `Fn+Esc` 关闭并返回 SSH 表单。
+Press `Fn+Esc` to close it and return to the SSH form.
 
 ---
 
-## 9. AGENT：AI 规划执行 + 语音输入 + 配置
+## 10. AGENT: AI planning and execution + voice input + configuration
 
-### 9.1 它怎么工作
+### 10.1 How it works
 
-![Agent 流程](/media/2026/12/keycmd-manual-17-agent-flow.webp)
+![Agent flow](/media/2026/12/keycmd-manual-17-agent-flow.webp)
 
-*图 9-1：Agent 从输入任务到执行汇总的流程，以及步骤类型和容错机制。*
+*Figure 10-1: the flow from entering a task to the execution summary, plus the four step types and the fault-tolerance mechanisms.*
 
-你给出一个任务（打字或说话）→ 大模型返回一份 JSON 计划（标题 + 若干步骤）→ 你在 Plan 页确认 → KeyCmd 逐步执行 → 显示每步状态和结果汇总 `Summary: N/M OK`。步骤类型有五种：
+You give a task (by typing or speaking) → the LLM returns a JSON plan (a title + several steps) → you confirm it on the Plan page → KeyCmd executes step by step → per-step status and a result summary `Summary: N/M OK` are shown. There are four step types:
 
-| 类型 | 作用 |
+| Type | Effect |
 | --- | --- |
-| `type` | 用 HID 键盘直接打字 |
-| `macro` | 运行一个宏（见第 6 节） |
-| `key` | 按一个快捷键组合，如 `ctrl+cmd+q`、`win+l`、`alt+tab` |
-| `ssh` | 在已连接的 SSH shell 里执行命令（未连接会报错跳过） |
-| `ping` | 网络探测 |
+| `type` | Type text directly with the HID keyboard |
+| `macro` | Run a macro (see section 7) |
+| `ssh` | Execute a command in the connected SSH shell (if not connected it reports an error and skips) |
+| `ping` | Network probe |
 
-> **输入法提示**：`type` / `key` 步骤发送的是 HID 键码，目标机开着中文输入法时 `type` 的字母会被输入法截获（例如在 Spotlight 里输入 `Terminal` 后回车只是选词，不会打开应用）。锁屏、截图、`key` 组合键不受影响；需要打字启动应用时请先切到英文输入源，或改用已连接的 `ssh` 步骤执行 `open -a Terminal`。
+If the model reply is invalid or the model is unreachable, KeyCmd falls back to the local rule planner (marked `local fallback` on the page) instead of hanging; press `v` to see the specific error.
 
-Agent 输入页有一行 **`Target OS`**（`Auto` / `macOS` / `Windows` / `Linux`，保存在 NVS）：选中它按 `Enter` 循环切换并立即保存。固定为某个系统后，规划器和离线规则都会优先选对应的 `mac-*` / `win-*` / `linux-*` 预设；`Auto` 模式根据任务文字推断（出现 mac/macos、windows、linux/ubuntu 等字样），都没提到时默认按 macOS 处理。例如选 `Auto` 时说 `lock my mac` → `mac-lock`，说 `open terminal on windows` → `win-terminal`，选 `Windows` 后说 `lock the screen` → `win-lock`。
+### 10.2 Sending your first task, step by step
 
-**步骤节奏**：打开应用的步骤（`mac-terminal`、`mac-browser`、`win-terminal`、`win-browser`、`terminal`、`linux-terminal`，或 `cmd+space`、`win+r`、`ctrl+alt+t` 这类 `key` 步骤）执行完后，Agent 会等约 1.8 秒让新窗口弹出并拿到键盘焦点，再执行下一步打字；其余步骤之间间隔 80–250 ms。所以「打开终端 → 输入命令 → 回车」这类计划不会再把命令的前几个字符打到 Spotlight 或上一个窗口里（否则会看到命令缺了开头、回车没反应）。注意 `mac-terminal` 只是激活 Terminal 应用当前最前面的窗口，不会新建窗口。
+![Agent task input real screenshot](/media/2026/12/keycmd-manual-shot-agent-task.webp)
 
-**长命令不会被截断**：`type` 步骤的文字会完整打完（模型给的单行文本上限约 300 字符；超过 160 字符时自动拆成连续的多个 `type` 步骤，按 160 字符一段、拆点避开空格）。规划提示也要求 shell 命令后补一个 `{"action":"key","keys":"enter"}` 步骤。如果终端里回车后只出现 `quote>` / `>` 提示符，说明命令行有未闭合的引号（多半是输入法把引号/字母改掉了），不是回车没发出去。
+*Figure 10-2: real screenshot of the Agent input page: after selecting Task and pressing `Enter`, type directly; the cursor `_` appears after the text.*
 
-模型回复出错或连不上时，会退回本地规则规划器（页面标注 `local fallback`），不会卡死；按 `v` 可看具体错误。没配 API Key（本地模拟器）时，演示类任务（锁屏、开终端/浏览器、截图、静音、音量、`key <组合键>`）也会直接映射到对应内置宏或 `key` 步骤，可以先不联网体验。
+1. Press `Fn+Tab` for the menu, then `5` to switch to the `AGENT` page.
+2. Use `w`/`s` to select `Task`, press `Enter` to edit, type the task text (ASCII, up to 90 characters; e.g. `open terminal`), press `Enter` to finish; `Fn+Esc` cancels and restores, `Backspace` deletes. For a longer task, type it with the phone web keyboard or an external keyboard from section 5.
+3. Press `p` (or select `Plan with LLM` and press `Enter`) to start planning. While planning, the model's reply is shown live full-screen (the JSON is rendered into `[plan] title + steps` as it arrives; in USB bridge mode it streams character by character, while WiFi direct shows it all at once after the full reply is received).
+4. **Plan page**: shows the source (`LLM mock` / `LLM <model name>` / `local fallback`) and up to 8 steps. Press `Enter` or `y` to approve and run, `n` to cancel back to the input page.
+5. **Running and done**: step statuses are shown one by one; at the end `Summary: N/M OK` and the model's summary appear, with failed steps marked with the reason.
+6. On the Plan / Running / Done / any page, `v` opens the raw LLM reply viewer (`w`/`s` scroll, `Fn+Esc` returns); after finishing, `Enter` starts a new task and `c` opens LLM config.
 
-### 9.2 手把手发第一个任务
+### 10.3 LLM / STT configuration (Agent → LLM config)
 
-![Agent 任务输入实机截图](/media/2026/12/keycmd-manual-shot-agent-task.webp)
+![Agent network paths and the 6 config fields](/media/2026/12/keycmd-manual-18-agent-config.webp)
 
-*图 9-2：Agent 输入页实机截图：选中 Task 按 `Enter` 后直接打字，光标 `_` 会显示在文字后。*
+*Figure 10-3: the two paths — WiFi direct and USB bridge — and the six fields of LLM config.*
 
-1. 按 `Fn+Tab` 进菜单，再按 `5` 切到 `AGENT` 页。
-2. （可选）用 `w`/`s` 选 `Target OS`，按 `Enter` 切到目标电脑的系统（`Auto` / `macOS` / `Windows` / `Linux`）。
-3. 用 `w`/`s` 选 `Task`，按 `Enter` 进入编辑，输入任务文字（ASCII，最多 90 字符；如 `lock my mac`、`open terminal on windows`、`take a screenshot`），按 `Enter` 完成；`Fn+Esc` 取消并还原，`Backspace` 删除。
-4. 按 `p`（或选 `Plan with LLM` 按 `Enter`）开始规划。规划中全屏实时显示模型返回的内容（边收边把 JSON 渲染成 `[plan] 标题 + 步骤`；USB 桥模式下逐字流式，WiFi 直连模式收完整回复后一次显示）。
-5. **Plan 页**：显示来源（`LLM mock` / `LLM <模型名>` / `local fallback`）和最多 8 条步骤。按 `Enter` 或 `y` 批准执行，按 `n` 取消回输入页。
-6. **执行与完成**：逐步显示状态；完成后显示 `Summary: N/M OK` 和模型总结，失败步骤标出原因。
-7. 在 Plan / Running / Done / 各页面按 `v` 可打开大模型原始回复查看器（`w`/`s` 滚动，`Fn+Esc` 返回）；完成后按 `Enter` 开始新任务，按 `c` 进入 LLM 配置。
+![LLM config real screenshot](/media/2026/12/keycmd-manual-shot-llm-config.webp)
 
-### 9.3 LLM / STT 配置（Agent → LLM config）
+*Figure 10-4: real screenshot of the LLM config page (the LAN host in the API URL is masked, the Key is shown as asterisks).*
 
-![Agent 联网路径与 6 个配置字段](/media/2026/12/keycmd-manual-18-agent-config.webp)
+**Configuring it once, step by step**:
 
-*图 9-3：WiFi 直连与 USB 桥接两条路径，以及 LLM config 的 6 个字段说明。*
+1. On the Agent input page select `LLM config` and press `Enter` (or press `c` when done).
+2. Use `w`/`s` to select a field, press `Enter` to edit, press `Enter` to finish; `Fn+Esc` cancels and restores, `Backspace` deletes a character. For long strings such as the API Key or STT Key, paste them with the phone web keyboard from section 5, or type them on an external keyboard.
+3. The meaning of the six fields:
 
-![LLM config 实机截图](/media/2026/12/keycmd-manual-shot-llm-config.webp)
-
-*图 9-4：LLM config 页实机截图（API 地址里的内网主机已打码，Key 显示为星号）。*
-
-**手把手配置一次**：
-
-1. 在 Agent 输入页选 `LLM config` 按 `Enter`（或完成后按 `c`）。
-2. 用 `w`/`s` 选字段，按 `Enter` 进入编辑，输入后按 `Enter` 完成；`Fn+Esc` 取消并还原，`Backspace` 删除字符。
-3. 六个字段的含义：
-
-| 字段 | 填什么 |
+| Field | What to enter |
 | --- | --- |
-| API URL | OpenAI 兼容的 `chat/completions` 地址，如 `https://…/v1/chat/completions`。保持 `mock` 则用本地模拟、不联网 |
-| Model | 模型名，如 `deepseek-…`、`gpt-…` |
-| API Key | 对话模型的 API Key（显示为星号） |
-| STT URL | 语音转写地址；留空显示 `(auto)`，自动把 API URL 的 `/chat/completions` 换成 `/audio/transcriptions` |
-| STT Model | 语音转写模型；留空默认 `whisper-1`（也可填该服务商支持的模型，如 `FunAudioLLM/SenseVoiceSmall`） |
-| STT Key | 语音转写 API Key；留空显示 `(use API Key)`，复用对话 API Key |
+| API URL | An OpenAI-compatible `chat/completions` URL, e.g. `https://…/v1/chat/completions`. Keep `mock` to use the local simulator without touching the network |
+| Model | Model name, e.g. `deepseek-…`, `gpt-…` |
+| API Key | API key for the chat model (shown as asterisks) |
+| STT URL | Speech-to-text URL; left empty it shows `(auto)`, which automatically replaces `/chat/completions` in the API URL with `/audio/transcriptions` |
+| STT Model | Speech-to-text model; left empty it defaults to `whisper-1` (you can also enter a model your provider supports, e.g. `FunAudioLLM/SenseVoiceSmall`) |
+| STT Key | Speech-to-text API key; left empty it shows `(use API Key)` and reuses the chat API key |
 
-4. 用 `w`/`s` 移到 `[ Save & back ]` 按 `Enter` 保存到 NVS 并返回；保存后右下角来源会从 `mock` 变成 `endpoint`。
+4. Use `w`/`s` to move to `[ Save & back ]` and press `Enter` to save to NVS and return; after saving, the source in the lower right changes from `mock` to `endpoint`.
 
-### 9.4 WiFi 配置（Agent → WiFi config）
+### 10.4 WiFi configuration (Agent → WiFi config)
 
-![WiFi config 实机截图](/media/2026/12/keycmd-manual-shot-wifi-config.webp)
+![WiFi config real screenshot](/media/2026/12/keycmd-manual-shot-wifi-config.webp)
 
-*图 9-5：WiFi config 页实机截图（SSID 与 IP 已打码）。*
+*Figure 10-5: real screenshot of the WiFi config page (SSID and IP masked).*
 
-1. 在 Agent 输入页用 `w`/`s` 选 `WiFi config` 按 `Enter`（该行会直接显示当前状态：IP、`connecting`、`off` 或 `not set`）。
-2. 用 `w`/`s` 选 `SSID` 或 `Password` 按 `Enter` 编辑，输入后按 `Enter` 完成；`Fn+Esc` 取消并还原。
-3. 选 `[ Save & connect ]` 按 `Enter`，立即保存并连接；屏幕上的 `status:` 行会显示实时状态（如 `on <IP> rssi=-NNdBm`、`connecting`、`off`）。
-4. 保存后立即生效，以后每次开机自动连接；**SSID 留空保存 = 关闭 WiFi**，规划/语音改走 USB 桥接。
+1. On the Agent input page use `w`/`s` to select `WiFi config` and press `Enter` (the row itself shows the current state: IP, `connecting`, `off` or `not set`).
+2. Use `w`/`s` to select `SSID` or `Password`, press `Enter` to edit, press `Enter` to finish; `Fn+Esc` cancels and restores. **Note**: the first time you configure WiFi the web keyboard does not work yet (it depends on WiFi itself), so use the built-in keyboard, or set up the USB external keyboard from 5.2 first; once WiFi is connected, later password changes can be pasted with the web keyboard from 5.1.
+3. Select `[ Save & connect ]` and press `Enter` to save and connect immediately; the `status:` line on screen shows live state (e.g. `on <IP> rssi=-NNdBm`, `connecting`, `off`).
+4. It takes effect immediately after saving and connects automatically at every boot; **saving with an empty SSID turns WiFi off**, and planning / voice then go over the USB bridge.
 
-**两种联网路径**（见图 9-3）：
+**The two network paths** (see figure 10-3):
 
-- **WiFi 直连（优先）**：Cardputer 连上 WiFi 并有 IP 后，规划和语音都由设备直接发 HTTPS 请求，不需要电脑。
-- **USB 桥接（兜底）**：WiFi 未配置或关闭时，通过 USB-C 线连电脑，在电脑上运行：
+- **WiFi direct (preferred)**: once the Cardputer is on WiFi and has an IP, planning and voice requests are sent over HTTPS by the device itself; no computer needed.
+- **USB bridge (fallback)**: when WiFi is not configured or is off, connect the computer over the USB-C cable and run on the computer:
 
 ```sh
 python3 cardputer-keymod/tools/llm_bridge.py --port /dev/cu.usbmodem21101
-# 加 --mock 为模拟回复；加 --no-stream 关闭流式
+# add --mock for simulated replies; add --no-stream to turn off streaming
 ```
 
-电脑上的桥负责真正发请求；只有 USB 桥接模式有逐字流式输出。
+The bridge on the computer sends the actual requests; only USB bridge mode streams character by character.
 
-### 9.5 语音输入
+### 10.5 Voice input
 
-![语音输入流程](/media/2026/12/keycmd-manual-19-voice-flow.webp)
+![Voice input flow](/media/2026/12/keycmd-manual-19-voice-flow.webp)
 
-*图 9-6：语音输入从录音到自动规划的完整流程与出错处理。*
+*Figure 10-6: the whole voice input flow from recording to automatic planning, and error handling.*
 
-1. 在 Agent 输入页选 `Voice input (mic)` 按 `Enter`，或直接按 `m` 开始录音。
-2. 屏幕显示红色 `Listening... (mic)`、已录时长（`X.Xs / 12s`）和音量电平条；对着 Cardputer 麦克风清楚说话（麦克风增益已调高，正常距离即可）。
-3. 按 `Enter`（或 `m`）停止；最长 12 秒会自动停止；`Fn+Esc` 取消。
-4. 显示 `Transcribing...`，几秒后识别文本自动填入 `Task` 字段并直接开始规划；识别为空或失败会回到输入页并提示。
-5. 录音底部 / 转写底部会标明走 `wifi` 还是 `usb`（主机桥）。
-6. 若提示 HTTP 401 或 `Token is invalid`，说明 STT Key 失效，到 `LLM config` 重新填写 STT Key。
+1. On the Agent input page select `Voice input (mic)` and press `Enter`, or just press `m` to start recording.
+2. The screen shows a red `Listening... (mic)`, the elapsed time (`X.Xs / 12s`) and a volume level bar; speak clearly towards the Cardputer microphone (the mic gain is already turned up, so a normal distance is fine).
+3. Press `Enter` (or `m`) to stop; it stops automatically after at most 12 seconds; `Fn+Esc` cancels.
+4. `Transcribing...` is shown; a few seconds later the recognised text is filled into the `Task` field automatically and planning starts straight away; if the transcript is empty or fails, it returns to the input page with a message.
+5. The bottom of the recording / transcription screen says whether it goes over `wifi` or `usb` (the host bridge).
+6. If it reports HTTP 401 or `Token is invalid`, the STT Key is invalid; enter the STT Key again in `LLM config`.
 
 ---
 
-## 10. 固件升级与恢复
+## 11. Upgrading and restoring firmware
 
-![固件升级与恢复](/media/2026/12/keycmd-manual-20-upgrade-official.webp)
+![Firmware upgrade and restore](/media/2026/12/keycmd-manual-20-upgrade-official.webp)
 
-*图 10-1：两种安装方式各自的升级步骤与注意事项。*
+*Figure 11-1: upgrade steps and notes for each of the two installation routes.*
 
-**方式 A（带 M5Launcher）升级**：本机实测（官方 3.1.0）：
+**Route A (with M5Launcher)**: measured on this device (official 3.1.0):
 
-1. 重新上电（拔插 USB-C）让 Launcher 启动画面出现（或者从 Launcher 菜单进入，若看到应用列表可直接在 WUI/SD 里选新固件）。
-2. 运行覆盖上传命令（启动画面一出现就立刻执行；脚本会自己按键进菜单）：
+1. Power-cycle (unplug and replug USB-C) so the Launcher bootscreen appears (or on KeyCmd's INFO page press `z` → `Enter` to deep-sleep and wake back into the bootscreen, see 8.1; if you see the app list you can pick the new firmware directly in WUI/SD).
+2. Run the overwrite upload command (run it the moment the bootscreen appears; the script presses keys itself to enter the menu):
    ```sh
    python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode overwrite
    ```
-3. 看到 `device: OK flashed, rebooting` 后自动重启回 KeyCmd。Launcher 3.1.0 也支持在应用列表里对同名固件做「更新到此槽」，效果相同（复用同一个 `keycmd` 槽，不新建槽位）。
+3. When you see `device: OK flashed, rebooting` it restarts automatically into KeyCmd. Launcher 3.1.0 also supports "update into this slot" for a firmware with the same name from the app list, with the same effect (it reuses the same `keycmd` slot, no new slot is created).
+4. If you are installing the extkbd build, replace the filename in the command with `dist/keycmd-extkbd-app.bin` (still `--mode overwrite`; it now also fits the official 1.9 MB slot, shares the same `keycmd` slot with the default build, and switching simply overwrites it).
 
-**方式 B（独立版）升级**：重新把新的 `dist/keycmd.bin` 烧到 `0x0`（或 `pio run -t upload`），重启直接进入 KeyCmd。
+**Route B (standalone)**: flash the new `dist/keycmd.bin` to `0x0` again (or `pio run -t upload`); after reboot it goes straight into KeyCmd; for the extkbd build use `dist/keycmd-extkbd.bin`. Both builds can be swapped at will; the settings in NVS (`0x9000`) are kept.
 
-**恢复与注意**：
+**Restoring and notes**:
 
-- **配置保留**：两种升级都不擦 `nvs`（0x9000，20 KB），WiFi、LLM/STT 配置、SSH 账号、配对 PIN、BLE 配对都还在。实测官方 Launcher 安装/升级后 NVS 里 `kmcomp` 17 项配置原样保留，Launcher 只追加了自己的 `l_apps/keycmd`、`l_bonds/owner=keycmd`、`launcher/last_app` 记录。
-- **忘记 KeyMod 配对**：在串口控制台输入 `~forget`（或清除 KeyMod 端配对后重新扫描）。
-- **不推荐**用 esptool 直接写 `keycmd` 槽（地址由 Launcher 动态分配，当前在 `0x170000`）：会绕过 Launcher 的槽位登记和蓝牙配对保管，日常请用 `lc_upload.py`（或 WUI / SD 安装）。
-- **切到独立版**：把 `dist/keycmd.bin` 整包写到 `0x0` 会覆盖分区表，Launcher 布局和 `keycmd` 槽都会消失（NVS 设置保留，但回方式 A 要重烧官方 Launcher 并重装 KeyCmd）。
+- **Settings are kept**: neither upgrade erases `nvs` (0x9000, 20 KB), so WiFi, LLM/STT configuration, SSH accounts, pairing PIN and BLE pairing all remain. Measured: after installing/upgrading with the official Launcher, the 17 `kmcomp` entries in NVS were preserved as they were; the Launcher only added its own `l_apps/keycmd`, `l_bonds/owner=keycmd` and `launcher/last_app` records.
+- **Forgotten KeyMod pairing**: type `~forget` in the serial console (or clear the pairing on the KeyMod side and scan again).
+- **External keyboard switch**: stored in NVS as `kmcomp/extKbd` (`pref=1` enters Host mode automatically at boot; if no USB keyboard is enumerated within 12 s it clears back to 0 and reboots into BLE mode, see 5.2).
+- **Not recommended** to write the `keycmd` slot directly with esptool (the address is assigned dynamically by the Launcher, currently `0x170000`): that bypasses the Launcher's slot bookkeeping and BLE pairing custody; for day-to-day use go through `lc_upload.py` (or WUI / SD install). Both app-only images now fit the Launcher's default slot, so installing or switching builds through the Launcher is all you need.
+- **Switching to standalone**: writing the whole `dist/keycmd.bin` to `0x0` overwrites the partition table, so the Launcher layout and the `keycmd` slot disappear (NVS settings are kept, but to go back to route A you must reflash the official Launcher and reinstall KeyCmd).
 
 ---
 
-## 11. 高级：串口控制台（调试 / 截图 / 脚本注入）
+## 12. Advanced: serial console (debugging / screenshots / script injection)
 
-![串口控制台示例](/media/2026/12/keycmd-manual-23-serial-console.webp)
+![Serial console example](/media/2026/12/keycmd-manual-23-serial-console.webp)
 
-*图 11-1：串口控制台的实际输出（`~mem`）和常用命令；用任意串口工具打开 Cardputer 的 USB-C 虚拟串口，115200 8N1，普通使用可以忽略。*
+*Figure 12-1: actual serial console output (`~mem`) and common commands; open the Cardputer's USB-C virtual serial port with any serial tool at 115200 8N1; normal use can ignore this.*
 
-常用命令：
+Common commands:
 
-| 命令 | 作用 |
+| Command | Effect |
 | --- | --- |
-| `i` / `j` / `U` | 打印连接配对信息 / SSH 状态 / LLM 与 STT 配置模式（`U` 不打印密钥） |
-| `R` | 断开并重新扫描 KeyMod |
-| `b` / `L` / `S` | 运行内置 `hello` 宏 / 重新加载宏 / 打印 SD 状态与宏列表 |
-| `o` | 离线终端自测（等同 SSH 页按 `o`） |
-| `M` | 切换 SSH 的 Opt 模式（等同 `Fn+Opt`） |
-| `~mem` | 打印内存 / 堆信息 |
-| `~shot` | 导出当前屏幕帧缓冲；配合 `python3 tools/cardputer_bench.py shot out.png` 存成 PNG |
-| `~wifi` | 查看 WiFi 状态；`~wifi off` 关闭；`~wifi save <ssid> <pass>` 保存并连接 |
-| `~forget` | 清除本机与 KeyMod 的蓝牙配对 |
-| `~gyro sens <1-100>` / `~gyro inv x\|y` | 调整陀螺仪鼠标灵敏度 / 翻转轴 |
-| `~<按键>` | 模拟按键，如 `~enter`、`~fn+tab`、`~g0` |
-| `a` / `f` / `v` / `d` / `p` / `m` | 测试按键、音量 ±、静音、播放、指针 +60px |
-| `H <host> <port> <user> [pass]` / `=` / `A` `B` `G` `E` `g` | 写入 SSH 目标 / 向已连 SSH 会话输入一行 / Agent 规划、批准与状态测试 |
+| `i` / `j` / `U` | Print connection and pairing info / SSH state / LLM and STT config mode (`U` does not print keys) |
+| `R` | Disconnect and rescan for the KeyMod |
+| `b` / `L` / `S` | Run the built-in `hello` macro / reload macros / print SD state and the macro list |
+| `o` | Offline terminal self-test (same as pressing `o` on the SSH page) |
+| `M` | Toggle the SSH Opt mode (same as `Fn+Opt`) |
+| `~mem` | Print memory / heap info |
+| `~shot` | Dump the current screen framebuffer; combine with `python3 tools/cardputer_bench.py shot out.png` to save it as a PNG |
+| `~wifi` | Show WiFi state; `~wifi off` turns it off; `~wifi save <ssid> <pass>` saves and connects |
+| `~forget` | Clear this device's Bluetooth pairing with the KeyMod |
+| `~gyro sens <1-100>` / `~gyro inv x\|y` | Adjust gyro mouse sensitivity / flip an axis |
+| `~<key>` | Simulate a keypress, e.g. `~enter`, `~fn+tab`, `~g0` |
+| `a` / `f` / `v` / `d` / `p` / `m` | Test key, volume ±, mute, play, pointer +60 px |
+| `H <host> <port> <user> [pass]` / `=` / `A` `B` `G` `E` `g` | Write the SSH target / type a line into the connected SSH session / Agent plan, approve and status tests |
+| `~webkbd` | Web keyboard server state: `running ip port token url ctx len queued chars keys req rej heap max`; `~webkbd type <text>` and `~webkbd key enter\|esc\|bs\|tab\|del\|up\|down\|left\|right` go through the same injection path as the phone web page (rejected if no text field is focused); `~webkbd clear` empties the queue |
+| `~extkbd` | External keyboard state: `pref started enum mounted sim hw reports keys queued heap max`; `~extkbd on\|off` is the same as pressing `h` on the INFO page (`on` starts USB Host and makes the USB-C serial port disappear); `~extkbd sim on\|off` opens only the input path without starting Host, handy for bench tests; `~xreport <mods> [k0..k5]` injects a USB HID boot report to simulate an external keyboard (e.g. `~xreport 08 2B` = GUI+Tab, `~xreport 00 22` = `5`, `~xreport 00` = release all) |
+| `~sshprof` | SSH profiles: `~sshprof` prints `n active max view sel os` and each `i user@host:port os=… passlen=…` (`*` marks the current profile; passwords are never printed); `~sshprof add <host> <port> <user> <pass\|-> [linux\|win\|mac\|bsd\|other]` adds one; `~sshprof sel <i>` selects and makes it current; `~sshprof os <i> <os>` changes the target OS; `~sshprof del <i>` deletes one; `~sshprof clear` clears all |
+| `~sleep` | Deep-sleeps and wakes after the given milliseconds, with no confirmation box: `~sleep` uses the default 2000 ms, `~sleep <ms>` accepts 200–60000. It first prints `[sleep] <ms> ms -> deep sleep; wake is a deep-sleep reset (M5Launcher bootscreen)`, then the USB serial port drops and re-enumerates after wake-up. Same as pressing `z` → `Enter` on the INFO page: on route A wake-up goes through the 5-second M5Launcher bootscreen (see 8.1), on route B it returns straight to KeyCmd |
 
-> 主机写串口时建议以 `dtr=False, rts=False` 打开端口；`~shot` 会把当前页面渲染后通过串口回传帧缓冲。
-
----
-
-## 12. 常见问题（FAQ）
-
-![常见问题排查卡](/media/2026/12/keycmd-manual-21-troubleshoot.webp)
-
-*图 12-1：按症状查答案的排查卡；更详细的解释见下方文字。*
-
-**打字没反应 / 按键变成在选菜单？** 你在菜单模式。按 `1`（或 `Fn+Tab`）回到 HID 透传；再确认顶栏是 `KM -xxdB` 且绿点已亮。
-
-**扫描不到 KeyMod？** 确认 KeyMod 已插好通电、在附近；按 `R` 重扫约 8 秒。设备名可能是 `KeyMod`、`KeyMod xxxx` 或 `BLEdev xxxx`。
-
-**配对总是失败？** 新老 KeyMod 固件的默认 PIN 是 `666666` 和 `000000`，KeyCmd 会自动都试一遍；如果 KeyMod 配对槽已满或有残留旧配对，先在 KeyMod 端清除，再串口 `~forget` 后重试。
-
-**SSH 提示 `no BLE-Eth` 或 `0xD0`？** KeyMod 固件不支持 BLE-Eth 隧道，需要升级 KeyMod 固件。也可以先在 SSH 页按 `o` 做本地回显测试，确认 Cardputer 终端本身正常。
-
-**Agent 显示 `mock` 或 `local fallback`？** 默认 `URL=mock` 是本地模拟器，不会真正调用模型；去 `LLM config` 填真实 API URL / Model / API Key 并保存。请求失败（401/超时等）会退回本地规则规划，在 Plan 页按 `v` 能看到错误信息。
-
-**语音识别不出来？** 离麦克风近一些，单次最长 12 秒；看底栏是 `wifi` 还是 `usb`（usb 模式需要电脑运行 `llm_bridge.py`）；401/`Token is invalid` 就更新 STT Key。
-
-**看不到 M5Launcher 启动画面？** Launcher 画面只在**重新上电**（插拔 USB-C / 关开电源）时出现 5 秒；在 KeyCmd 里重启或串口 `reboot` 都会直接回到 KeyCmd。另外别把独立版 7 MB 镜像写到 `0x0`（会覆盖分区表，Launcher 和 KeyCmd 槽一起消失）。
-
-**鼠标指针不动 / 方向不对？** 需要进入鼠标层（按 `G0`，或按住 `Fn+Ctrl` / `Opt`）并倾斜机身；方向不对用 `~gyro inv x` / `~gyro inv y` 翻转；双击 `G0` 归中在 macOS 上无效（系统忽略绝对鼠标报告），Windows 上生效。
-
-**设置会丢吗？安全吗？** WiFi、LLM/STT 配置、SSH 账号、配对 PIN、蓝牙配对都在 NVS，重启不丢，更换固件保持同一 NVS 分区也不丢。但 API Key、WiFi 密码、SSH 密码都是**明文存在设备 NVS** 里，HTTPS 也不做证书校验，请妥善保管设备，不要在公共网络使用敏感 Key。
-
-**还是不行？** 用串口工具以 115200 打开 USB-C 串口看日志：`[km]` 蓝牙、`[wifi]` 网络、`[llm]` 模型、`[boot]` 启动；或输入 `~mem`、`~wifi`、`U`、`i`、`g` 查看状态。
+> When writing to the serial port from a host, open it with `dtr=False, rts=False`; `~shot` renders the current page and sends the framebuffer back over the serial port.
+> While ExtKbd Host mode is active the USB-C port is a Host and there is no serial port, so none of the commands above are available — press `h` first to turn ExtKbd off (it reboots), then connect the serial port.
 
 ---
 
-## 13. 一页速查表
+## 13. FAQ
 
-![一页速查卡](/media/2026/12/keycmd-manual-22-cheatsheet.webp)
+![Troubleshooting card](/media/2026/12/keycmd-manual-21-troubleshoot.webp)
 
-*图 13-1：一页速查卡（建议截图保存）。*
+*Figure 13-1: a symptom-to-answer troubleshooting card; the text below explains in more detail.*
 
-| 场景 | 按键 |
+**Typing does nothing / keys select menu items instead?** You are in menu mode. Press `1` (or `Fn+Tab`) to return to HID passthrough; also confirm the top bar shows `KM -xxdB` with the green dot lit.
+
+**Can't reach the menu or change WiFi and LLM settings without a KeyMod connected?** Fixed: on the `Select KeyMod` scan page `Fn+Tab` opens the menu directly (footer `Fn+Tab:menu`) without a KeyMod link; automatic scanning continues in the background.
+
+**Typing WiFi passwords, API keys or SSH passwords is too painful?** Use either of the two ways in section 5: the phone web keyboard (press `w` on the INFO page, open `http://<IP>/w/<token>` on the phone; included in the default firmware) or the USB external keyboard (press `h` on the INFO page; needs the extkbd firmware).
+
+**Phone web page won't open / shows `no text field focused` / returns 403?** Match your case: ① won't open — the phone and the Cardputer must be on the same LAN, and the Cardputer must have an IP (if the web keyboard page shows `WiFi: off` / `connecting...` it is not online yet; `web kbd server NOT listening` means the server did not start — check `[webkbd]` in the serial log); ② `no text field focused` — first press `Enter` on the Cardputer so a text field is being edited (`field:` is no longer `none`); ③ 403 — the token in the URL is wrong; it changes on every reboot, so trust the `/w/<token>` shown on the Cardputer screen.
+
+**After turning on ExtKbd the computer can't find the serial port / the phone can connect to the KeyMod but the Cardputer can't / does the web keyboard still work?** All normal for Host mode: the USB-C port has become a Host, so the serial port, flashing and `llm_bridge.py` serial mode are unavailable; BLE scanning stops in order to leave the KeyMod's BLE to the phone app, so the Cardputer itself can't see the KeyMod; the WiFi web keyboard is unaffected. How to get back: press `h` on the INFO page (saves `pref=0` and reboots); if boot auto-entered Host mode but no USB keyboard was enumerated within 12 s, it clears `pref` automatically and reboots back into BLE mode; if the computer still can't see the serial port after the reboot, unplug USB-C, wait 1 s and plug it back in.
+
+**External keyboard keys do nothing?** Look at the `ExtKbd` row on the INFO page first: `n/a (extkbd build)` = the default firmware is flashed, switch to the extkbd build; `ON kbd=0` = no keyboard enumerated yet (check the OTG adapter contact and whether the keyboard is a boot-protocol HID keyboard); `ON kbd=1` but still no input = make sure you pressed `Enter` on the Cardputer to enter text-field editing (on navigation pages letters are hotkeys, and `h` even reboots), or you are on the HID passthrough page (external keyboard keys are not forwarded to the KeyMod).
+
+**KeyMod not found when scanning?** Make sure the KeyMod is plugged in, powered and nearby; press `R` to rescan for about 8 seconds. Device names may be `KeyMod`, `KeyMod xxxx` or `BLEdev xxxx`.
+
+**Pairing keeps failing?** The default PINs of new and old KeyMod firmware are `666666` and `000000`, and KeyCmd tries both automatically; if the KeyMod's pairing slots are full or hold a stale old pairing, clear it on the KeyMod side first, then run `~forget` in the serial console and try again.
+
+**How many SSH accounts can be stored? Do I have to re-enter everything for a different machine?** The SSH page stores up to 8 profiles (host / port / user / password + target OS type); press `p` to open the list, `w/s` select, `Enter` or `c` connects, `e` returns to the form to edit, `n` copies to a new one, and `d` pressed twice deletes; see 9.2 for details. The set saved by an older version automatically becomes profile 1. On the extkbd build the phone web keyboard pauses from the moment SSH connects until the session ends (WiFi steps aside automatically and is restored afterwards); the default build is unaffected.
+
+**SSH says `no BLE-Eth` or `0xD0`?** The KeyMod firmware does not support the BLE-Eth tunnel; upgrade the KeyMod firmware. You can also press `o` on the SSH page for a local echo test to confirm that the Cardputer's terminal itself works.
+
+**Agent shows `mock` or `local fallback`?** By default `URL=mock` is the local simulator and does not call a real model; go to `LLM config` and fill in a real API URL / Model / API Key, then save. Requests that fail (401/timeout etc.) fall back to the local rule planner; press `v` on the Plan page to see the error.
+
+**Voice recognition not working?** Move closer to the microphone, and keep each recording under 12 seconds; check whether the footer says `wifi` or `usb` (usb mode needs `llm_bridge.py` running on the computer); on 401/`Token is invalid` update the STT Key.
+
+**Don't see the M5Launcher bootscreen / want the Launcher menu back?** The bootscreen only appears on **power-on** (unplug/replug USB-C or toggle power) or **waking from deep sleep**: inside KeyCmd press `Fn+Tab` → `3` INFO → `z` → `Enter` (or serial `~sleep`); the screen goes black for 2 seconds and then wakes into the Launcher bootscreen; press `Enter`/`G0` within 5 seconds for the Launcher menu, otherwise it returns to KeyCmd automatically (see 8.1). An ordinary reboot or serial `reboot` from inside KeyCmd is a soft reset and does not pass through the Launcher — it goes straight back to KeyCmd; the standalone build (route B) has no Launcher, so waking from deep sleep also returns straight to KeyCmd. Also never write the standalone 7 MB image to `0x0` (it overwrites the partition table and both the Launcher and the KeyCmd slot disappear).
+
+**Mouse pointer doesn't move / goes the wrong way?** You need to be in the mouse layer (press `G0`, or hold `Fn+Ctrl` / `Opt`) and tilt the device; for the wrong direction use `~gyro inv x` / `~gyro inv y`; double-clicking `G0` to centre does not work on macOS (the OS ignores absolute mouse reports) but works on Windows.
+
+**Will my settings be lost? Are they safe?** WiFi, LLM/STT configuration, SSH accounts, pairing PIN and BLE pairing all live in NVS: they survive reboots, and switching firmware keeps the same NVS partition so they survive that too. But the API Key, WiFi password and SSH password are all **stored in plain text in the device NVS**, and HTTPS does no certificate validation, so look after the device and don't use sensitive keys on public networks.
+
+**Still stuck?** Open the USB-C serial port with a serial tool at 115200 and watch the log: `[km]` Bluetooth, `[wifi]` network, `[llm]` model, `[webkbd]` web keyboard, `[extkbd]` external keyboard, `[boot]` boot; or type `~mem`, `~wifi`, `~webkbd`, `~extkbd`, `U`, `i`, `g` to inspect the state.
+
+---
+
+## 14. One-page cheat sheet
+
+![One-page cheat card](/media/2026/12/keycmd-manual-22-cheatsheet.webp)
+
+*Figure 14-1: the one-page cheat card (worth a screenshot).*
+
+| Task | Keys |
 | --- | --- |
-| 菜单 <-> HID 透传 | `Fn+Tab` |
-| 切到各页 | `1` HID / `2` 宏 / `3` 信息 / `4` SSH / `5` Agent |
-| 菜单上下选择 | `w` / `s`（或方向键） |
-| 确认 / 进入编辑 / 完成 | `Enter` |
-| 取消编辑 / 关闭 | `Fn+Esc` |
-| 鼠标模式（锁存） | 按一下 `G0`；退出再按 `G0` |
-| 指针归中 | 快速双击 `G0` |
-| 临时鼠标层 | 按住 `Fn+Ctrl` 或 `Opt` |
-| 鼠标模式下点击 | `Ctrl` 左键、`Opt` 右键、`z/x/c` 左/右/中、`w/s` 滚轮 |
-| 宏 | `w`/`s` 选，`Enter` 运行，`x` 中止，`l` 重载，`t` 自检 |
-| SSH 连接 / 本地测试 | `c` / `o`；终端里 `Ctrl+]` 隐藏，`Fn+Esc` 关闭，`Fn+Opt` 切 scroll/remote |
-| Agent | `p` 规划，`m` 语音，`Enter/y` 批准，`n` 取消，`v` 看回复，`c` 配置 |
-| 媒体键（Info 页） | `-`/`=` 音量，`0` 静音，`p` 播放，`[`/`]` 上下曲，`k`/`j` 亮度 |
+| Menu <-> HID passthrough | `Fn+Tab` |
+| Switch page | `1` HID / `2` MACRO / `3` INFO / `4` SSH / `5` AGENT |
+| Move the menu selection up/down | `w` / `s` (or the arrow keys) |
+| Confirm / enter editing / finish | `Enter` |
+| Cancel editing / close | `Fn+Esc` |
+| Mouse mode (latched) | Press `G0` once; press `G0` again to leave |
+| Centre the pointer | Quick double-click `G0` |
+| Temporary mouse layer | Hold `Fn+Ctrl` or `Opt` |
+| Clicking in mouse mode | `Ctrl` left button, `Opt` right button, `z/x/c` left/right/middle, `w/s` wheel |
+| Macros | `w`/`s` select, `Enter` run, `x` abort, `l` reload, `t` self-test |
+| SSH connect / local test | `c` / `o`; in the terminal `Ctrl+]` hides, `Fn+Esc` closes, `Fn+Opt` toggles scroll/remote |
+| SSH profiles (up to 8) | On the SSH page `p` opens the list: `w/s` select, `Enter`/`c` connect, `e` back to the form to edit, `n` copy to a new one, `d` twice to delete; on the form the `OS` row cycles Linux/Windows/macOS/BSD/Other with `Enter` |
+| Agent | `p` plan, `m` voice, `Enter/y` approve, `n` cancel, `v` view reply, `c` configure |
+| Media keys (INFO page) | `-`/`=` volume, `0` mute, `p` play, `[`/`]` previous/next track, `k`/`j` brightness |
+| Back to the M5Launcher bootscreen | `3` INFO → `z` → `Enter` (2 s deep sleep, then wake); within the 5 s bootscreen press `Enter`/`G0` for the Launcher menu, otherwise it returns to KeyCmd automatically (see 8.1) |
+| Phone web keyboard | `Fn+Tab` → `3` INFO → `w`; open the `http://<IP>/w/<token>` shown on screen in the phone browser; first press `Enter` on the Cardputer to open a text field |
+| USB external keyboard switch | `3` INFO → `h` (extkbd build; turning it on makes the USB-C serial port disappear; press again to save and reboot) |
+| `Fn` / `Opt` on an external keyboard | `Win`/`Cmd` (GUI) = `Fn` (`GUI+Tab` toggles menu ↔ passthrough); right `Alt` = `Opt`; arrow keys work directly |

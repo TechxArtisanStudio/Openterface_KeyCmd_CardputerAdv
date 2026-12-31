@@ -6,13 +6,18 @@ core 4.0.0 / NimBLE) in `../cardputer-keymod` and shipped in two layouts:
 - **Standalone:** custom 7 MB `factory` partition (`partitions.csv`: `nvs`
   0x9000/0x5000, `phy_init` 0xe000/0x1000, `factory` 0x10000/0x700000), flash
   `keycmd.bin` at `0x0`.
-- **M5Launcher (verified with official 3.1.0, 2026-12-29):** flash the stock
+- **M5Launcher (verified with official 3.1.0, 2026-12-29; both images now fit
+  the stock slot, 2026-12-30):** flash the stock
   `Launcher-m5stack-cardputer.bin` at `0x0` and install the app-only
-  `keycmd-app.bin` into a Launcher-managed OTA slot (the stock Launcher
-  creates `keycmd` `app/ota_0` at `0x170000`, size `0x1D0000`, leaving
-  4.75 MB free). No custom Launcher is needed. The optional custom 4 MB-slot
-  hybrid in `../launcher/` (for self-built Launcher variants) is kept as an
-  offline bundle.
+  `keycmd-app.bin` (or `keycmd-extkbd-app.bin`) into a Launcher-managed OTA
+  slot (the stock Launcher creates `keycmd` `app/ota_0` at `0x170000`, size
+  `0x1D0000` = 1,900,544 B, leaving 4.75 MB free). The slim build
+  (`CORE_DEBUG_LEVEL=0`, `-fno-exceptions`) puts the default app at
+  1,774,048 B (-126,496 B under the stock slot) and extkbd at 1,841,232 B
+  (-59,312 B), so both install/overwrite in place on any Launcher 3.0/3.1
+  layout without growing the slot. No custom Launcher is needed. The optional
+  custom 4 MB-slot hybrid in `../launcher/` (for self-built Launcher variants)
+  is kept as an offline bundle.
 
 The UI renders every frame into a static 4bpp palette back buffer (16,200 B
 BSS, 16-colour hardware palette) and only pushes dirty 8x8 tiles to the panel,
@@ -23,16 +28,45 @@ frame makes the screen flicker continuously.
 - `keycmd.bin` — build artifact from `../cardputer-keymod`, not
   tracked in git (build it locally). It is the **merged factory image**
   (`firmware.factory.bin`: bootloader + partition table + boot_app0 + app),
-  verified build is 1,942,064 B, sha256
-  `e18483577efe62d129ccd6d9dfb0755d1cd61a1f26c1284fa3734132565198c1`
-  (app `firmware.bin` 1,876,528 B, sha256
-  `8cce4fefb296bac2ff2e01b1247f7acb602b9c5bd5cc572f10d06074ab99184d`,
-  static RAM 96,636 B / 29.5%; flash image 1,834,599 B / 21.9% of 8 MB).
+  build of 2026-12-30 21:52 (slim, v1.0.0) is 1,839,584 B, sha256
+  `3114422a79758c4bdc787d6c841a6ad3ddec604c8040973cc58ccc9e1191130c`
+  (app `firmware.bin` 1,774,048 B, sha256
+  `1c59303664ac09b6db7bc3ad09adfd9c862b9f4576dd7eda09e72d5b901b6aed`;
+  static RAM 98,844 B / 30.2%; flash image 1,769,059 B / 21.1% of 8 MB;
+  includes the WiFi web keyboard, SSH profiles, the menu reachable without
+  a KeyMod link and the Info-tab `z` deep-sleep entry back to M5Launcher,
+  see "WiFi web keyboard" and "Back to M5Launcher" below).
   For standalone USB flashing only — **do not** feed it to M5Launcher.
-- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,876,528 B, sha256
-  `8cce4fef…9184d`), the file to install into M5Launcher (WUI / SD card /
+- `keycmd-app.bin` — app-only image (`firmware.bin`, 1,774,048 B, sha256
+  `1c593036…1b6aed`), the file to install into M5Launcher (WUI / SD card /
   serial upload; slot address is chosen by the Launcher, `0x170000` under
-  official 3.1.0). Not tracked in git.
+  official 3.1.0). It fits the stock `keycmd` slot (`0x1D0000` = 1,900,544 B)
+  with 126,496 B to spare, so it upgrades in place on the old slot too; a
+  fresh install gets an aligned `0x1B0000` slot. Not tracked in git.
+- `keycmd-extkbd.bin` / `keycmd-extkbd-app.bin` — the same two images built
+  from the `m5stack-cardputer-extkbd` env (External USB keyboard / USB Host
+  mode, `-DKEYCMD_EXT_KBD=1`): factory image 1,906,768 B, sha256
+  `f4a818142463f2375433e9c81efa29a0e7c0b99ed266744025f0b0e41e56d69f`; app-only
+  image 1,841,232 B, sha256
+  `7f0ed1868de9aaa9aae188b7c36ea51fca6bc36d5f290898d5da0e7264120483`
+  (static RAM 130,828 B / 39.9%, flash image 1,836,231 B / 21.9%). Same
+  install rules: factory at `0x0` or app-only into a Launcher slot — it now
+  fits the stock 1,900,544 B `keycmd` slot with 59,312 B to spare (fresh
+  install aligns to `0x1C0000`). The bench Cardputer's `keycmd` slot is
+  2 MiB (`0x170000..0x370000`, see "External USB keyboard" below) and this
+  image is flashed at `0x170000`.
+- `KeyCmd-v1.0.0-factory.bin` — the v1.0.0 merged factory image under the
+  release file name (identical to `keycmd.bin`, 1,839,584 B, sha256
+  `3114422a…91130c`): this is the file to upload to M5Burner / web flashers
+  (flashed at `0x0`). It is published on M5Burner as **KeyCmd v1.0.0** (public
+  since 2026-12-31): <https://burner.m5stack.com/firmware/2138449841549950978>
+  — the listing notes that Openterface KeyMod (Mini or Plus) hardware is
+  required and links to <https://openterface.com/keymod>. See
+  `../docs/m5burner/M5BURNER.md`.
+- `KeyCmd-1.0.0.bin` — the v1.0.0 app-only image under the M5Launcher release
+  name (identical to `keycmd-app.bin`, 1,774,048 B, sha256
+  `1c593036…1b6aed`). The stem `keycmd` lets Launcher 3.1.0 match it to an
+  installed `KeyCmd` slot for in-place updates.
 - `m5launcher-cardputer-4mb.bin` — optional custom hybrid M5Launcher image
   (1,591,504 B, sha256 `0f5f0af0…b85e9d`), flash at `0x0`. Not tracked in
   git; rebuilt by `../launcher/tools/make_hybrid.py`.
@@ -68,11 +102,16 @@ settings are entered on the device and stored in NVS.
 .venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode overwrite
 ```
 
-The official Launcher creates `keycmd` (`app/ota_0`) at `0x170000`, size
-`0x1D0000` (1,856 KB aligned), leaving `0x340000..0x800000` = 4.75 MB free for
-other apps. `lc_upload.py` pauses 3 s after `READY` before streaming: on
-official 3.1.0 a first chunk sent immediately (or after 1.5 s) was lost and the
-device replied `ERR Stream read timeout`; 3 s works reliably.
+The official Launcher creates `keycmd` (`app/ota_0`) at `0x170000`; the old
+1,870,811 B image got size `0x1D0000` (1,856 KB aligned), leaving
+`0x340000..0x800000` = 4.75 MB free for other apps. The current slim images
+fit that same 1,900,544 B slot (default 1,774,048 B, extkbd 1,841,232 B), so
+`--mode overwrite` keeps `0x1D0000`; a fresh install of the slim images gets
+`0x1B0000` (default) / `0x1C0000` (extkbd) with even more free space. On
+Launcher 3.1.0 `--mode overwrite` also grows the slot automatically if a
+future image ever gets bigger. `lc_upload.py` pauses 3 s after `READY` before
+streaming: on official 3.1.0 a first chunk sent immediately (or after 1.5 s)
+was lost and the device replied `ERR Stream read timeout`; 3 s works reliably.
 
 The optional custom 4 MB-slot hybrid from `../launcher/`
 (`m5launcher-cardputer-4mb.bin`) is only needed for self-built Launcher
@@ -81,7 +120,14 @@ variants; KeyCmd then lands at `0x420000` in the same way. See
 
 ## Screens
 Tabs: **1** HID, **2** Macro, **3** Info, **4** SSH, **5** Agent.
-`Fn+Tab` toggles the menu ↔ HID passthrough. Top bar: link state, RSSI, USB,
+`Fn+Tab` toggles the menu ↔ HID passthrough. The menu also opens **without a
+KeyMod link**: `Fn+Tab` on the scan screen (footer `w/s:sel Ent:conn R:scan
+Fn+Tab:menu`) enters the local menu in any state — WiFi / LLM / STT / SSH
+settings and the Agent tab are typed on the Cardputer itself, and a KeyMod
+appearing in the background never kicks the user out of an open menu (the link
+is still used for HID passthrough once `Fn+Tab` is pressed again; the menu
+itself needs no link). `Fn+Tab` inside the menu with no link returns to the
+scan screen. Top bar: link state, RSSI, USB,
 battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
 `SSH:handshake`, `SSH:auth`, `SSH:opening`, `SSH:CONNECTED`, `SSH:closed`,
 `SSH:no BLE-Eth`, `SSH:error`).
@@ -191,19 +237,55 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
     return the visible cell respecting the scroll offset (packed attr =
     fg | bg<<4, default 0x07).
 - SSH tab (`src/main.cpp`):
-  - Setup form: **Host / Port / User / Pass** (`w/s` select, `Enter` edit,
-    `c` connect, `o` local echo test). Host defaults to `192.168.20.2`
-    (port `22`, user `root`); it is fixed and no longer follows the ECM
-    info reply.
+  - Setup form: **Prof / Host / Port / User / Pass / OS** + the `Connect
+    host:port` row (`w/s` select, `Enter` edit/cycle/open, `c` connect, `o`
+    local echo test, `p` open the profile list). Host defaults to
+    `192.168.20.2` (port `22`, user `<user>`, OS `linux`); it is fixed and
+    no longer follows the ECM info reply.
+  - **SSH profiles (`src/sshprof.h/.cpp`, 2026-12-30):** up to **8** saved
+    `{host, port, user, pass, os}` entries (`SshProfileStore SshProf`, NVS
+    namespace `kmprof`: `init`, `n`, `a` active index, `h<i>` `p<i>` `u<i>`
+    `s<i>` `o<i>`; strings clamped to 40 chars, invalid port → `22`).
+    - First boot (no `kmprof/init`) **migrates** the old single form
+      (`kmcomp/sshHost/sshPort/sshUser/sshPass`) into profile #1, logged as
+      `[sshprof] migrated …`.
+    - The form always edits the *active* profile in place; every confirmed
+      edit / OS cycle calls `sshSyncActiveFromForm()` → `SshProf.update()` +
+      `[ssh] prefs save …`. `sshStartConnect()` uses the active profile's OS
+      label for the Agent planner hint (`LLM.sshHint = user@host:port (OS:
+      …)`).
+    - Profile list (`p`, or `Enter` on the `Prof` row; `w/s` wrap, 6 rows
+      visible + scroll): each row `>i user@host[:port]` with the OS label
+      right-aligned in green, header `SSH profiles n/8`, footer
+      `w/s:sel Ent:conn e:edit n:new d:del`. `Enter`/`c` select + connect
+      (`sshProfUse(i, true)`), `e` load/activate into the form, `n` duplicate
+      the current form as a new profile (`Profiles full (8)` when at
+      capacity), `d` twice within 3 s deletes (`Press d again: delete #N` →
+      `Deleted #N`), `p`/`Esc` back to the form.
+    - OS row cycles `linux → win → mac → bsd → other` (labels `Linux`,
+      `Windows`, `macOS`, `BSD`, `Other`; `SshProfileStore::normOs()` accepts
+      `win`/`windows`, `mac`/`macos`, `bsd`, `other`, default `linux`).
   - **NVS persistence**: the form is saved to NVS namespace `kmcomp` (same
     namespace as the pairing PIN) under `sshHost` / `sshPort` / `sshUser` /
-    `sshPass` whenever a field edit is confirmed with `Enter` and right
-    before connecting, and loaded at boot (`[ssh] prefs load ...` in the log).
-    A saved host different from the factory default marks the host as
+    `sshPass` / `sshOs` whenever a field edit is confirmed with `Enter` and
+    right before connecting, and loaded at boot (`[ssh] prefs load ...` in the
+    log). A saved host different from the factory default marks the host as
     user-edited; saved default or legacy ECM-host values are migrated to the
     `192.168.20.2` default. Values are validated on load
     (IPv4, port 1-65535, 1-40 chars). The password is stored in plain text in
     NVS (normal for ESP32 NVS); serial `Q` restores the defaults.
+  - **Heap fallback for the `extkbd` build (`ssh.cpp`, 2026-12-30):**
+    `libssh2_session_init()` needs ~36 kB heap (two 16 kB packet buffers +
+    session state). The default build has ~67 kB free with WiFi up, so it
+    connects directly. The `extkbd` build has ~33 kB less free RAM (TinyUSB
+    host static buffers), so with WiFi up the init fails. `startSsh()` then
+    stops WiFi (`WIFI.disconnect()`, the phone web keyboard pauses), waits up
+    to ~2.5 s for the driver/web server to release their buffers, and retries;
+    `cleanup()` restores WiFi (`WIFI.connect()`) when the SSH session ends.
+    Log: `[ssh] session_init failed: free=… maxblock=…; stopping WiFi and
+    retrying` → `[ssh] session_init ok: free=68880 maxblock=28660 (wifi
+    dropped)` → on close `[ssh] restoring WiFi after SSH (heap=…)`. If even
+    the retry fails the error is `Low RAM for SSH`.
   - Terminal view: live VT100 rendering; keys go to the shell (`Enter` → CR,
     `BS` → 0x7F, `Tab`, `Esc`, arrows); `Ctrl+]` hides the view, keeps the
     session; `Fn+\`` (Cardputer Esc) cancels/closes and returns.
@@ -262,6 +344,37 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
 - Serial bench helpers added for this test: `H <host> <port> <user> [pass]`
   writes SSH target prefs to NVS, `= <text>` types one line into the live SSH
   channel (as if typed on the keyboard).
+- **Verified on bench — SSH profiles (2026-12-30, extkbd + default builds):**
+  - Migration: first boot after flashing produced profile 1/1
+    `<user>@192.168.20.2:22 os=linux passlen=8 active=0` from the old
+    `kmcomp` form.
+  - Form shows `Prof 1/1 <user>@192.168.20.2` (`OS` row reads `macOS`
+    after `~sshprof os 0 mac`); list `p` shows `SSH profiles 1/8` with the OS
+    column right-aligned.
+  - `~sshprof add 10.0.0.5 2222 bench pw123 linux`, `10.0.0.6 22 admin secret
+    win`, … up to 8: adds OK, 9th → `Profiles full (8)` (list scrolls through
+    rows 3–8 showing BSD / macOS / Other / Linux / Windows).
+  - List keys: `w/s` wrap selection, `e` loads the profile into the form and
+    activates it, `Enter`/`c` connects, `n` duplicates the form as a new
+    profile, `d` then `d` deletes (`Press d again: delete #N` → `Deleted #N`),
+    `p`/`Esc` back. Editing `User` (`s`×2, Enter, `x`, Enter → `adminx`)
+    updated the active profile in NVS; cycling `OS` win→mac→bsd saved
+    `[sshprof] update 0 … os=…`; `Esc` while editing Host restores the old
+    value and leaves the profile untouched.
+  - Persistence: hard reset → `[sshprof] load n=1 active=0`,
+    `[ssh] prefs load host=192.168.20.2 port=22 user=<user> passlen=8
+    os=mac`.
+  - Default build live SSH to `<user>@192.168.20.2` (macOS zsh):
+    `session_init ok: free=67116 maxblock=31732` → handshake → authenticated
+    → shell open → `state=Connected`.
+  - extkbd build with WiFi up: `session_init failed: free=37504 maxblock=28660;
+    stopping WiFi and retrying` → `session_init ok: free=68880 maxblock=28660
+    (wifi dropped)` → handshake → authenticated → shell open → Connected;
+    `Ctrl+]` hides the view, `o` (local echo) closes the session →
+    `[ssh] restoring WiFi after SSH (heap=69644)` → WiFi re-associates,
+    `[webkbd] listening http://<bench-ip>/w/<token>` again. Without the
+    fallback (WiFi on, extkbd) the init failed with `free=36840
+    maxblock=27636`.
 
 ## P2 — Agent panel (LLM planner + host bridge + mock simulator)
 - Chain: task -> LLM plan (structured JSON steps) -> user approval -> execute
@@ -553,6 +666,56 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   menu (needs a physical power-on reset to reach the bootscreen).
 - Earlier custom 4 MB build details below remain valid as an optional variant.
 
+## M5Launcher ecosystem fit — slim images fit the stock slot (2026-12-30)
+
+Goal: install and update KeyCmd through stock M5Launcher on any 3.0/3.1 layout,
+including the old 0x1D0000 (1,900,544 B) `keycmd` slot created for the
+1,870,811 B image, without editing partition tables.
+
+- Launcher source review (tags `3.0.0` and `3.1.0`, `partition_table_model.cpp`,
+  `partition_install_layout.cpp`, `app_registry.cpp`): OTA app slots are
+  aligned up to 64 KB (`LAUNCHER_APP_PARTITION_ALIGNMENT = 0x10000`), which is
+  where 0x1D0000 came from. A fresh install of the pre-slim images would have
+  been given 0x1E0000 (default, 1,914,224 B) / 0x1F0000 (extkbd, 1,984,608 B)
+  in the 6.7 MB free region, so fresh installs never needed a custom layout.
+  On 3.1.0 both the SD/WUI/OTA update path (`launcherSelectUpdateLayout`) and
+  the serial `flash overwrite` path grow an undersized slot: the old slot is
+  removed and re-created at the 64 KB-aligned size (with a compaction fallback),
+  so even the larger images would upgrade in place. 3.0.0 grows the serial
+  overwrite slot too but has no filename-based in-place update (it installs a
+  second slot; delete the old one from the app menu).
+- Filename matching for "Update this slot" on 3.1.0 (`launcherAppSourceStem`):
+  non-version alphanumeric tokens are joined, so `keycmd-app.bin` becomes stem
+  `keycmdapp` and does **not** match a slot installed as `KeyCmd` (`keycmd`).
+  Release/install the Launcher image as `KeyCmd.bin` or `KeyCmd-<ver>.bin`
+  (stem `keycmd`); `dist/keycmd-app.bin` is only a local artifact name.
+- Slim build flags in `cardputer-keymod/platformio.ini`:
+  `CORE_DEBUG_LEVEL 3→0` drops the Arduino/IDF `log_*` strings (default app
+  1,914,224 → 1,844,688 B, -69,536 B); adding `-fno-exceptions` drops the
+  precompiled libs' C++ unwind tables (extkbd 1,912,912 → 1,841,232 B,
+  -82,064 B; `-fno-stack-protector` made no difference). RAM also dropped
+  256 B (98,844 / 130,828 B). Final app images: **default 1,774,048 B**
+  (fits the stock slot with 126,496 B spare; fresh-install aligned size
+  0x1B0000), **extkbd 1,841,232 B** (59,312 B spare; aligned 0x1C0000).
+  KeyCmd's own diagnostics use `Serial.printf` and are unchanged; the sketch
+  does not throw/catch and compiled cleanly without exceptions.
+- Verified on the bench Cardputer 2026-12-30 (slot already 2 MiB from the
+  earlier edit, so the fit was checked by size/alignment arithmetic):
+  - default slim app flashed at 0x170000: boot OK, `~mem` heap=69548
+    largest=31732 (WiFi up), `~webkbd` running at <bench-ip>, `~sshprof`
+    n=1 active=0 os=mac, `~extkbd` hw=0; `tools/keycmd_regress.py --no-reset
+    --tls-rounds 2 --tls-host api.siliconflow.cn --tls-port 443` → 14 passed,
+    0 failed (TLS handshake ~625 ms, heap flat across rounds).
+  - extkbd slim app flashed at 0x170000: `~extkbd` hw=1 pref=0, WiFi up
+    heap=39720 max=29684, `~webkbd` listening; regression `--tls-rounds 0` →
+    11 passed, 0 failed.
+- Not verified on hardware: a fresh stock-3.1.0 install / in-place overwrite
+  of the slim images into a 0x1D0000 slot — reaching the Launcher bootscreen
+  needs a physical power cycle. The fit is guaranteed by the 64 KB alignment
+  arithmetic above; the Launcher's setter paths were read from the 3.1.0
+  source only (serial `flash firmware` / `overwrite` counter: earlier
+  1,870,811 B image, same slot, verified 2026-12-29).
+
 ## M5Launcher — custom single-slot 4 MB build + BLE reconnect fix (verified 2026-12-29)
 - **BLE bonded-reconnect fix** (`src/keymod.cpp` / `keymod.h`): on a bonded
   reconnect the KeyMod (peripheral firmware `APP/peripheral.c`) sends a Slave
@@ -614,6 +777,294 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   the `keycmd` OTA slot. Flashing the standalone 7 MB `firmware.factory.bin`
   at `0x0` overwrites the partition table and removes the Launcher layout.
 
+## External USB keyboard — USB Host mode (`extkbd` build, implemented 2026-12-30, simulation path + host start verified on hardware 2026-12-30; KeyMod OTG enumeration pending)
+
+Reverse the KeyMod direction: plug KeyMod into the Cardputer-Adv USB-C port
+through a USB-C OTG adapter (C male → A female for KeyMod Plus, whose target
+plug is USB-A) and it enumerates as a standard USB HID boot keyboard to the
+ESP32-S3 USB-OTG host. The phone's KeyCmd keyboard (BLE or wired to KeyMod) or
+a normal USB keyboard then types into KeyCmd itself: WiFi password, LLM/STT API
+keys, SSH host/user/password, Agent task, etc. KeyMod firmware is unchanged.
+
+Build: `pio run -d cardputer-keymod -e m5stack-cardputer-extkbd`
+(`-DKEYCMD_EXT_KBD=1`). It is a separate image on purpose: the TinyUSB host
+stack costs static RAM 98,844 → 130,828 B (+32.0 kB) and flash 1,769,059 →
+1,836,231 B (+67.1 kB; app image 1,841,232 B). With the slim build flags
+(2026-12-30, `CORE_DEBUG_LEVEL=0` + `-fno-exceptions`, see the root README)
+both app images now fit the stock 1,900,544 B M5Launcher `keycmd` slot:
+extkbd with 59,312 B to spare, default (1,774,048 B) with 126,496 B. Before
+the slim flags they were 1,984,608 / 1,914,224 B (84,064 / 13,680 B over the
+slot), which is why the bench Cardputer's slot was enlarged to 2 MiB earlier
+(historical note further below). `lib/usbhost_min/` is an unmodified copy of just the
+Arduino USB library's USB Host HID keyboard subset (`USBHostHID.*`,
+`USBHostHIDKeyboard.*`, `USBHostHIDKeyboardDecode.*`, `keyboardLayout/en_US`)
+and `platformio.ini` sets `lib_ignore = USB`: PlatformIO links every object of
+a used library, so the framework USB library alone pulled in all device classes
+(Audio/MIDI/MSC/Vendor/NCM/HID) and every host class (~6.7 kB extra). The
+default env does not reference `usbhost_min` (its `ExtKbd` stubs are linked) and
+shows `ExtKbd n/a (extkbd build)` on the Info tab. (`platformio.ini` also adds
+`-I…/libraries/FS/src` so the framework USB library's `USBHostMSC.cpp` finds
+`FS.h` when someone links it.)
+
+Toggle: Info tab `h` (NVS `kmcomp/extKbd`, survives reboot).
+- OFF → ON: saves the pref, stops the BLE scan and disconnects KeyMod (its
+  single central slot has to stay free for the phone's KeyCmd app, which drives
+  KeyMod as the Cardputer's USB keyboard), registers the keyboard handler and
+  calls `USBHost.begin()` immediately (`[extkbd] on start=1 hw=1 heap=…`),
+  switches the menu to the Info tab.
+- ON → OFF: saves the pref and calls `ESP.restart()` (host mode cannot hand the
+  USB-C port back to the CDC/JTAG console without a reboot).
+- Pref ON at boot: the host stack starts at the end of `setup()`
+  (`[extkbd] auto-start heap=… max=… hw=1`, `[extkbd] started=1 heap=…`), BLE
+  scanning is stopped and the menu is shown with no KeyMod link
+  (`localMenu = true`, Info tab); auto-connect and the scan screen are
+  suppressed while ExtKbd is active.
+
+Keys: every boot-keyboard character goes through the core US layout table
+(Shift / Caps Lock / Num Lock honoured); Enter, Esc, Backspace, Tab, Del,
+Space and arrows map to the same `KeysState` fields the Cardputer matrix
+keyboard uses — `extkbd.cpp` queue → `extKbdOverlay()` in `main.cpp` →
+`handleKeys()` → `newChar()/newChars()/newFlag()/newHidKey()`, one event per two
+loop ticks so repeated characters/keys are never mistaken for a held key.
+Modifiers: Ctrl/Shift/Alt as on the Cardputer, Right-Alt = Opt (mouse layer /
+SSH scroll), GUI (Win/Cmd) = Fn (GUI+Tab toggles the menu ↔ HID passthrough; in
+the passthrough screen external keys are dropped so they are never relayed to
+KeyMod; with ExtKbd on and no KeyMod link GUI+Tab stays in the menu).
+The external keyboard is a full keyboard, exactly like the built-in matrix
+keyboard: outside text inputs its characters are the same menu keys (`5` Agent
+tab, `s`/`w` selection, Enter to open/edit, `h` ExtKbd toggle on the Info tab —
+which reboots the Cardputer, so do not type blindly on the Info tab, `w` web
+keyboard page, …). Characters inside a focused text field are appended to that
+field (same `activeTextCtx()` contexts as the web keyboard; the web keyboard
+itself still drops input while no field has focus).
+
+Limits:
+- While host mode runs the USB-C port is a host: the USB-CDC / USB-Serial-JTAG
+  console (bench harness, `llm_bridge.py` serial fallback, USB flashing) is
+  unavailable and `[hb]` heartbeats are suppressed. Turn ExtKbd off (Info tab
+  `h` or `~extkbd off`) to reboot back into console mode.
+- RAM: the 32 kB static cost is always present in the extkbd image; starting
+  the host stack adds the 8 kB `usbhTuh` worker task stack plus TinyUSB host
+  buffers, which is why it starts last. BLE + WiFi + TLS headroom is smaller in
+  this image; check `[extkbd] started=1 heap=… max=…`. With WiFi up only
+  ~37–39 kB heap is free (~27–30 kB largest block), which is not enough for a
+  libssh2 session (~36 kB): `startSsh()` therefore stops WiFi, waits for the
+  buffers and retries, and restores WiFi when the session ends (see the
+  "Heap fallback" bullet in the SSH section; the phone web keyboard pauses
+  while such an SSH session is open and resumes with a new `/w/<token>` once
+  it closes).
+- Only HID interfaces that enumerate as boot-protocol keyboard are claimed
+  (KeyMod's keyboard interface qualifies).
+- Install on the bench Cardputer (2026-12-30, MAC `b8:1f:3f:71:fc:a0`): the
+  app image at that time (1,970,288 B, later 1,984,608 B with the SSH profile
+  feature) was over the stock `keycmd` slot
+  (`0x170000`, size `0x1D0000`), so the partition table at `0x8000` was edited
+  and rewritten: `keycmd` size `0x1D0000 → 0x200000` (`0x170000..0x370000`,
+  MD5 entry at `0xA0` recomputed; the first attempt put the digest over the
+  `0xEBEB` magic and boot-looped with `partition 5 invalid magic 0xf56d` —
+  the MD5 digest lives in bytes `0xB0..0xBF`). Nothing was lost: `0x340000 ..
+  0x3F0000` was erased (all `0xFF`). `dist/keycmd-extkbd-app.bin` was then
+  flashed at `0x170000` (esptool hash verified) and the device boots it
+  directly (`~extkbd` → `hw=1`). Full 8 MB flash backup before the change:
+  `/tmp/cardputer_full_backup.bin` (transient), old/new partition table:
+  `/tmp/part_backup.bin`, `/tmp/part_new.bin`.
+- Verified on hardware with the bench simulator (`~extkbd sim on`, no USB host,
+  serial console alive): `~xreport 08 2B` (GUI+Tab) from the scan screen with
+  the BLE link parked (`~km off`) opens the menu on the Info tab showing
+  `ExtKbd SIM keys=2`; `~xreport 00 22` (`5`) switches to the Agent tab;
+  `s` ×4 + Enter opens `LLM / STT config (NVS)`; Enter on API URL starts the
+  edit (`~webkbd` shows `ctx=API URL len=43`); `~xreport 00 04/05`, `02 06`,
+  `00 2C`, `00 2D`, `00 2E` typed `abC -=` (`len=49`, screenshot confirms);
+  Backspace → 48; Esc cancels (`ctx=-`). `~extkbd on` then saved `pref=1`,
+  stopped the BLE scan and started the real host stack: the USB-C serial
+  device vanished (expected) while the WiFi web keyboard kept answering at
+  `<bench-ip>` (`/s/<token>` → `{"ctx":"","len":0,"q":0,"ch":0}`).
+- Still pending: KeyMod over the C→A OTG adapter must enumerate as a boot
+  keyboard (`ExtKbd ON kbd=N` on the Info tab) and the phone's KeyCmd app
+  must type into KeyCmd through it.
+
+Bench console hooks (serial console stays alive, no USB host needed):
+- `~extkbd` → `[extkbd] pref=… started=… mounted=… sim=… hw=… reports=… keys=… queued=… heap=… max=…`
+- `~extkbd sim on|off|clear` — enable/disable the external-keyboard input path
+  without starting USB Host, or drop queued events.
+- `~extkbd on|off` — same as the Info-tab toggle (on starts the real host and
+  loses the serial console; off reboots when the host is running).
+- `~xreport <mods> [k0 .. k5]` — hex boot report; e.g. `~xreport 02 04` =
+  Shift+a → `A`, `~xreport 00 28` = Enter, `~xreport 01 06` = Ctrl+c,
+  `~xreport 00` = all released; prints
+  `[extkbd] xreport mods=.. k=.. queued=<new events>`.
+
+## WiFi web keyboard — phone browser types into KeyCmd (implemented 2026-12-30, step 1-2 verified on hardware 2026-12-30)
+
+Second way to get passwords, API keys, SSH credentials and long Agent tasks into
+KeyCmd without the Cardputer thumb keyboard (the first is the `extkbd` USB Host
+mode above; both share the same injection path). KeyCmd runs a tiny HTTP server
+on the WiFi station IP it already uses for direct LLM/STT calls; a phone on the
+same LAN opens the page and types or pastes into the focused text field.
+
+Use:
+1. KeyCmd must be on WiFi: Agent tab (`5`) → `w` selects "WiFi config" → Enter →
+   edit SSID / Password (Enter saves the field) → `s` to "Save & connect" → Enter.
+   The menu is reachable without a KeyMod link: `Fn+Tab` on the scan screen.
+2. Info tab (`3`) → `w` opens the web-keyboard page on the Cardputer screen:
+   big `192.168.x.y`, big `/w/<token>` (6 random hex digits, generated per boot
+   with `esp_random()`), `port 80 typed N queued Q req R` and the currently
+   focused field name (`field: none - open a text field` otherwise). `w` or Esc
+   closes it.
+3. On the phone (same WiFi) type `http://192.168.x.y/w/<token>`. Page: status
+   pill (focused field · chars · queued), single-line input (paste and password
+   manager autofill work; `enterkeyhint=send`), **Send** / **Send + Enter**, and
+   special keys Esc, Tab, Backspace, Del, ← ↑ ↓ →, Enter. Printable ASCII only:
+   `\n` becomes Enter, `\t` Tab, other bytes are dropped and counted in the
+   reply (`sent N char(s) (M skipped)`). The status pill polls `/s/<token>`
+   every 1.5 s; each response shows the device-side field length (fields have
+   their own limits: SSID 32, password 63, LLM/STT fields ≤ 120, Agent task 90).
+4. Open the target field on the Cardputer first (same contexts as the ext-Kbd
+   guard): WiFi SSID/password edit, API URL / Model / API Key / STT URL / STT
+   Model / STT Key edit, Agent task edit, SSH host / port / user / password edit,
+   the SSH terminal (`Connected`) and the local echo shell. While nothing is
+   focused the server answers `focus a text field on the Cardputer first` and the
+   overlay clears its queue, so text can never leak into another field or fire
+   menu hotkeys; on the HID passthrough screen web input is never relayed to
+   KeyMod.
+
+Endpoints (all need the token as `/w/<tok>`, `/s/<tok>`, `/t/<tok>`, `/k/<tok>`;
+wrong token → 403 + close; `/` shows a hint to look at the Cardputer screen):
+- `GET /w/<tok>` — the HTML page (embedded in `webkbd.cpp`, 3.8 kB, no external
+  assets, `@@TOKEN@@` substituted at send time).
+- `GET /s/<tok>` → `{"ctx":"WiFi password","len":12,"q":0,"ch":345}`.
+- `POST /t/<tok>` body = text → `{"ok":1,"accepted":N,"dropped":M,"q":Q}`;
+  refused (`ok:0`) when no text field is focused; body limit 200 chars.
+- `POST /k/<tok>?k=enter|esc|bs|tab|del|up|down|left|right` → same JSON shape.
+
+Implementation:
+- `cardputer-keymod/src/webkbd.h/.cpp`: `NetworkServer`/`NetworkClient` on port
+  80 (Arduino core `Network` library, already linked for `http.cpp`), up to 3
+  keep-alive clients (browser reuses the polling connection; lwIP `TCP_MSL` is
+  60 s and only 16 sockets, so one-shot `Connection: close` polling would fill
+  the socket table), 1.2 kB rx buffer per client (heap), 12 s idle timeout, 224
+  event ring, `char → HID usage` US-layout table. Server starts automatically
+  when `WIFI.gotIp()` and stops (closes clients) when the link drops; token and
+  counters survive a WiFi reconnect within one boot.
+- `main.cpp`: `activeTextCtx()` (shared with `extKbdOverlay()`), `webKbdOverlay()`
+  called from `handleKeys()` right after `extKbdOverlay()` — one queued event
+  per two loop ticks merged into `cur` (`cur.word` char, `cur.hid` usage,
+  `Shift` for shifted characters, Enter/Esc/Backspace/Tab/Del/arrows flags), so
+  every field handler and the SSH terminal consume it through the existing
+  `newChar()/newChars()/newFlag()` path. `WebKbd::setContextProvider(activeTextCtx)`
+  in `setup()`; `WebKbd::loop()` in `loop()` after `WIFI.loop()`.
+- Layout: Info tab footer line 2 is now `[:prev ]:next k/j:br h:ext w:web kbd`
+  (the `1-5:tabs` hint was dropped — the tab bar already shows the numbers);
+  `w` opens the Info "web keyboard" screen (`webKbdView`, closed by `w`/Esc,
+  also reset when entering HID passthrough or toggling ExtKbd). (Superseded:
+  when the deep-sleep entry was added the footer was re-flowed into three
+  lines — see "Back to M5Launcher" below.)
+- Cost (default env vs the pre-webkbd build): static RAM 96,924 → 98,092 B
+  (+1,168 B: 224-event ring 896 B + server/status), flash 1,840,163 → 1,857,511 B
+  (+17.3 kB: page + core `NetworkServer` + `NetworkClient` server-side helpers).
+  The `extkbd` env went from 129,100 → 130,284 B static RAM and 1,915,891 →
+  1,933,363 B flash; both images in `dist/` include the feature. Final images
+  after the `usbhost_min` subset (see the extkbd section): default 98,076 B /
+  1,857,411 B, `extkbd` 130,076 B / 1,926,619 B. Heap: ~1.2 kB
+  per connected client + lwIP socket buffers; server state is tiny, created only
+  while WiFi has an IP.
+- Security: link-local plain HTTP (no TLS — the heap cannot take a server
+  handshake alongside BLE + WiFi), token = 24 random bits required in every URL,
+  and typed data is only delivered into a focused text field.
+
+Limits / verification status (2026-12-30 on the bench Cardputer-Adv, MAC
+`b8:1f:3f:71:fc:a0`, default image flashed at `0x170000`):
+- Verified: boot connects WiFi (`<bench-ip>`, rssi -34) and the server
+  starts by itself — `~webkbd` → `running=1 ip=<bench-ip> port=80
+  token=<token> url=http://<bench-ip>/w/<token> … heap=72552 max=31732`;
+  from the same LAN `GET /w/<tok>` 200 3,815 B (0.22 s), `GET /s/<tok>` 200
+  `{"ctx":"","len":0,"q":0,"ch":0}` (25 ms), wrong token 403, `/w` without
+  token 404, `/` 200 hint page. Token changes on every boot.
+- Verified without any KeyMod link (`~km off`, `[hb] st=idle`): scan screen →
+  `~fn+tab` → menu (Info) → `5` Agent → `s`×4 → Enter → "LLM / STT config
+  (NVS)" → Enter on API URL → edit mode, `~webkbd` shows `ctx=API URL len=43`;
+  `~webkbd type ABC` → `accepted=3 dropped=0 queued=3`, `~webkbd` → `len=46`;
+  Esc cancels and restores `len=43` (screenshot-verified). The phone page itself
+  was layout-checked in a 390 px viewport; real-phone typing, password-manager
+  autofill and WiFi-password entry (step 3) are still to be tested.
+- Only ASCII; non-ASCII paste (CJK etc.) is skipped and reported.
+- HTTP requests are handled one at a time in `loop()`; `sendAll()` can block up
+  to ~1.5 s only if the phone stops reading a TCP window, normal requests take
+  a few ms. WiFi + BLE + TLS still need ~33 kB heap for a TLS session; the
+  server's allocations are small (1.2 kB/client) but check `heap=`/`max=` after
+  enabling WiFi.
+
+Bench hooks (no phone / no WiFi needed):
+- `~webkbd` → `[webkbd] running=… ip=… port=80 token=… url=… ctx=<field|-> len=… queued=… chars=… keys=… req=… rej=… heap=… max=…`
+- `~webkbd type <text>` — same path as `POST /t/<token>` (refused unless a text
+  field is focused; prints accepted/dropped/queued).
+- `~webkbd key enter|esc|bs|tab|del|up|down|left|right` — same as `POST /k`.
+- `~webkbd clear` — drop queued events.
+
+## Back to M5Launcher — Info-tab deep-sleep entry (implemented 2026-12-30, verified on hardware 2026-12-30)
+M5Launcher 3.1.0 only shows its bootscreen (and the 5 s `Press the button to
+enter the Launcher!` window) on a power-on or **deep-sleep reset**
+(`[boot] Turned on because (1= POWERON_RESET or 5==ESP_RST_DEEPSLEEP) --> 12`);
+a soft reboot from KeyCmd (`reboot`, the ExtKbd `h` toggle) skips it. Since a
+deep-sleep wake also identifies as reason 12 to the Launcher bootloader hook,
+the app now has an in-firmware way back to the Launcher without unplugging
+USB-C.
+
+- UI: `Fn+Tab` → `3` INFO → `z` opens an amber confirm overlay
+  (`Sleep -> M5Launcher` / `2 s black, then the Launcher bootscreen appears.` /
+  `Enter: sleep   Esc: cancel`, footer `deep sleep 2 s -> wake into Launcher`).
+  `Enter` calls `deepSleepToLauncher(KEYCMD_SLEEP_WAKE_MS)`: draws
+  `SLEEPING...` plus the two outcome hints, pushes the frame, waits 350 ms,
+  sets brightness 0, prints `[sleep] <ms> ms -> deep sleep; wake is a
+  deep-sleep reset (M5Launcher bootscreen)` and calls
+  `esp_sleep_enable_timer_wakeup(ms * 1000)` + `esp_deep_sleep_start()`.
+  `Esc` or any other key cancels back to the Info page. No NVS is written.
+  Same code in both builds (`KEYCMD_EXT_KBD` is not involved); a standalone
+  build simply reboots back into KeyCmd on wake because there is no Launcher.
+- Serial: `~sleep` / `~sleep <ms>` (default `KEYCMD_SLEEP_WAKE_MS` = 2000,
+  accepted 200–60000 ms) runs the same function without the confirm overlay.
+- Info tab footer (`drawInfoTab()`) is now three lines:
+  `s:bonds e:ECM -/=:vol 0:mute` / `p:play [:prev ]:next k/j:br` /
+  `h:ext w:web kbd z:sleep->launcher` (the old two-line layout put `p:play`
+  at the end of line 1 and `h:ext w:web kbd` at the end of line 2).
+- Info confirm overlay keys (`handleLocalMenuKeys()`): `newHidKey(0x28)` (Enter)
+  sleeps; `esc` or any `newChars()` cancels. In the Info case `newChar('z')`
+  sets `sleepConfirm`. Cost: code size only, RAM unchanged (98,844 B default /
+  130,828 B extkbd); images 1,769,059 B / 1,836,231 B flash (apps 1,774,048 B
+  / 1,841,232 B).
+
+Verified on hardware (bench Cardputer, M5Launcher 3.1.0, `keycmd` slot 2 MiB
+at `0x170000`):
+- `~sleep 1500` (default build): pre-sleep log `[sleep] 1500 ms -> deep sleep;
+  wake is a deep-sleep reset (M5Launcher bootscreen)`; USB-CDC disappears and
+  re-enumerates on wake; Launcher bootscreen first banner at **1.06 s**, 12 ×
+  `Press the button to enter the Launcher!` lines, auto-boot back to KeyCmd at
+  **6.5 s** with `[boot] Turned on because (1= POWERON_RESET or
+  5==ESP_RST_DEEPSLEEP) --> 12` and `[boot] KeyCmd v1.0.0 (default build)`,
+  then `[km] bonding done ok=1`.
+- Launcher `partitions` while in the bootscreen/menu: `keycmd type=app
+  subtype=ota_0 offset=0x170000 size=0x200000 (2Mb) <-- BOOT`, `<free>
+  offset=0x370000 size=0x490000 (4672Kb)`.
+- Entering the Launcher menu over serial: `nav SelPress` is level-triggered
+  and the Launcher input task clears the flag every ~75 ms, so a single
+  `nav SelPress` (or a 30–50 ms burst) is lost and the 5 s timeout auto-boots
+  KeyCmd. Repeating `nav SelPress` every 150 ms from ~100 ms after the first
+  banner stays in the menu (`Type 'help' for Serial commands.`,
+  `Backing: Folder    = /`, `PreFolder = /`, `SDCARD mounted successfully`)
+  and does not auto-boot at the 5 s mark. (Physical Enter/G0 goes through the
+  same `SelPress` flag via `check(SelPress)`; not finger-pressed in this run.)
+- UI path: `~fn+tab` `~3` `~z` → confirm overlay screenshot; `~esc` cancels
+  back to the Info page (3-line footer visible); `~z` `~enter` → device
+  sleeps, port re-enumerates, boot banners for Launcher then KeyCmd, back to
+  `HID PASSTHROUGH`.
+- extkbd build: Info page shows `ExtKbd OFF h:toggle USB host` + the 3-line
+  footer; `~sleep 1500` → same timings (`bootscreen 1.06 s`, `keycmd_boot
+  6.5 s`) and `[boot] KeyCmd v1.0.0 (extkbd build)`.
+- Regression after the change: `tools/keycmd_regress.py --no-reset
+  --tls-rounds 2` on the default build → 14 passed, 0 warnings, 0 failed
+  (TLS #1 522 ms, #2 568 ms, heap stability spread 0 B); extkbd build
+  `--no-reset --tls-rounds 0` → 11 passed, 0 failed.
+
 ## Serial bench console (Cardputer USB-C, 115200)
 `i` info/bonds/ECM · `a` tap 'a' · `f` tap F20 · `v/d` vol± · `p` play/pause ·
 `m` mouse +60 px · `b` run built-in `hello` · `c` connect to the unnamed FFF0
@@ -635,7 +1086,16 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
 `Z <stturl|-> <sttmodel> <sttkey|->` write STT config to NVS (bench; `-` clears) ·
 `~forget` erase the stored Cardputer↔KeyMod BLE bonds (bench, also `~shot`,
 `~g0`, `~imu`, `~gyro <gx> <gy> <gz>`, `~gyro off|sens|inv`, `~mem`,
-`~wifi …` / `~stturl <url>` as listed in the WiFi section, `~<key>`).
+`~wifi …` / `~stturl <url>` as listed in the WiFi section, `~extkbd`, `~xreport`,
+`~webkbd`, `~webkbd type <text>`, `~webkbd key <name>`, `~webkbd clear`,
+`~sshprof`, `~sshprof add <host> <port> <user> <pass|-> [os]`, `~sshprof sel
+<i>`, `~sshprof del <i>`, `~sshprof os <i> <linux|win|mac|bsd|other>`,
+`~sshprof clear` (profile store; `~sshprof` dumps `n/active/max/view/sel/os`
+plus one line per profile with `passlen` and `*` on the active one),
+`~sleep [ms]` (deep sleep then timer wake, default 2000 ms, range
+200–60000; same as Info `z` → Enter, no confirm overlay — see "Back to
+M5Launcher"), `~km off|on` (drop the KeyMod BLE link and suspend auto-connect / resume scan —
+simulates "no KeyMod" for the no-link menu and web-keyboard tests), `~<key>`).
 
 ## Verified on the bench (2026-12-25 → 2026-12-29)
 - Boot → scan finds KeyMod `<keymod-mac-1>` (-58 dBm, attached to the Mac as USB
@@ -759,7 +1219,7 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   injected rates: gy +100 °/s 1.5 s -> `moved=(+1538,0)` (right), gy -100 ->
   `(-1880,0)` (left), gx +50 -> `(0,-916)` (up), gx -50 -> `(0,+917)` (down);
   device NVS `invx=0 invy=0`, real IMU at rest still no drift.
-- 2026-12-28: vertical tilt flipped back (user: "上下方向要反过来，左右不动"):
+- 2026-12-28: vertical tilt flipped back (user: "flip the up/down tilt direction, keep left/right as is"):
   horizontal kept reversed (positive `gy` -> pointer right), vertical restored
   to positive `gx` -> pointer down. Verified with injected rates: gy +100 °/s
   1.5 s -> `(+1272,0)` (right), gy -100 -> `(-1856,0)` (left), gx +50 ->
@@ -842,8 +1302,8 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   tx=24. Note: after reflashing the Cardputer, an existing bond record can go
   stale (connect stalls 15 s then `disconnected reason=0x16`); `~forget` + a
   hardware reset re-pairs cleanly with the stored PIN 666666.
-- 2026-12-28 16:50: Agent raw LLM reply viewer (user request: "我用Agent时，是否
-  可以显示llm的返回？"): `v` on Plan / Running / Done / Error opens a full-screen
+- 2026-12-28 16:50: Agent raw LLM reply viewer (user request: "when I use the Agent, can it
+  show the LLM reply?"): `v` on Plan / Running / Done / Error opens a full-screen
   wrapped view of the last LLM reply (`[plan]` raw JSON plan content,
   `[summary]` raw summary content, `[llm error]` last error message in red),
   `w/s` scroll, Fn+` (Esc) / `v` / `Enter` back, footer line-range indicator.
@@ -857,8 +1317,8 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   a simulated HTTP 401 from the bench bridge showed only `[llm error] HTTP 401:
   bench simulated auth failure` with source `local fallback` (no stale summary).
   Screenshots of Plan, raw plan, Done, raw plan+summary and error views checked.
-- 2026-12-28 16:55: More elegant plans (user request: "plan返回的
-  [{"action":"ping"}]，是否可以改得更优雅？"): the planner prompt now asks for
+- 2026-12-28 16:55: More elegant plans (user request: "the plan returns
+  [{"action":"ping"}] — can it be made more elegant?"): the planner prompt now asks for
   `{"title":"<short ASCII title>","steps":[...]}`; the parser accepts that
   object, the legacy bare array and a single step object. Plan view shows the
   title on its bottom line (`title='…'` in serial logs and bench `g`), and the
@@ -873,7 +1333,7 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   still parsed, showed `source: …` instead of a title, and rendered
   `[plan]` / `1. NET_PING 192.168.20.2` / `[plan json]` / `[{"action":"ping"}]`.
 - 2026-12-28 17:05: Live token streaming while planning (user request:
-  "planing时，能否实时显示返回的token？"): bridge protocol gained
+  "while planning, can the returned tokens be shown live?"): bridge protocol gained
   `<<LLMTOK <id> <b64(delta)>>` lines (upstream SSE `stream: true`, aggregated
   `<<LLMRESP` unchanged); firmware adds `AgentPhase::Planning` and a live
   wrapped tail-follow view; `tools/llm_bridge.py` and `tools/cardputer_bench.py`
@@ -890,7 +1350,7 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   wrapped JSON / cursor) were screenshot-checked via a temporary preview hook
   that was removed before the final build.
 - 2026-12-28 17:20: Render plan JSON instead of showing raw JSON (user
-  request: "请render json的内容，不要显示raw json"): `v` viewer drops the
+  request: "render the JSON content, don't show raw JSON"): `v` viewer drops the
   `[plan json]` dump and shows rendered `[plan] <title>` + step lines
   (`1. type  "…"`, `2. macro …`, `3. ssh   …`, `4. ping  192.168.20.2`);
   the live planning view renders the streaming JSON the same way (partial
@@ -923,7 +1383,7 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   `~forget` + reset and booted normally, and a real-gateway `A` plan streamed
   and rendered (`LLM mock ok check`, 3 steps).
 - 2026-12-28 17:45: SSH default host fixed to `192.168.20.2` (user request:
-  "默认到网络应该是192.168.20.2，11.2可以不要"); the ECM-info auto-follow of
+  "the default network host should be 192.168.20.2, 11.2 is not needed"); the ECM-info auto-follow of
   the old host-side address (`st.ecm + 12`) was removed, the compile-time
   default and serial `Q` restore value are both `192.168.20.2`, and
   `sshLoadPrefs()` migrates saved default / legacy host values to
@@ -957,8 +1417,8 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   bench gateway has only chat/image models and returns 404 `model_not_found`
   for whisper-1/whisper-large-v3/gpt-4o-mini-transcribe, so real STT needs an
   audio-capable endpoint configured via `--stt-url/--stt-model/--stt-key`.
-- 2026-12-28 18:55: STT config on the device (user request: "把 STT 配置加进
-  LLM config 页面"): `Agent -> LLM config` now has API URL / Model / API Key /
+- 2026-12-28 18:55: STT config on the device (user request: "add STT settings to the
+  LLM config page"): `Agent -> LLM config` now has API URL / Model / API Key /
   STT URL / STT Model / STT Key + Save & back, stored in NVS
   (`kmcomp/sttUrl`, `sttModel`, `sttKey`; defaults empty / `whisper-1` /
   empty). Layout compressed to fit 240x135 below the tab bar (title y=35,
@@ -1042,12 +1502,15 @@ Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·
   with HTTP 401, refresh the key in `STT Key`. A physical finger test of the
   mic while speaking directly into the Cardputer (instead of playing speech
   through the host speakers) is still worth doing.
-- Partition: 7 MB `factory` layout; final build image 1,864,656 B (sha256
-  `69940650…eed7e8`), 25.4% of the 7,340,032 B `factory` partition for the
-  standalone install; with the custom M5Launcher (`../launcher/`) / official
-  M5Launcher 3.1.0 `keycmd` slot (`0x170000`, 1,900,544 B) it uses 1,864,656 B
-  (1.9% free, 35,888 B). The stock 1.25 MB M5Launcher app slot is still too
-  small.
+- Partition: 7 MB `factory` layout; current slim app images (2026-12-30
+  21:52, v1.0.0): default 1,774,048 B (flash 1,769,059 B, 21.1% of 8 MB), extkbd
+  1,841,232 B (flash 1,836,231 B, 21.9%). Both fit the stock M5Launcher 3.1.0
+  `keycmd` slot (`0x170000`, 1,900,544 B) — default -126,496 B, extkbd
+  -59,312 B — so they install/overwrite in place through the Launcher
+  (serial `lc_upload.py`, WUI or SD card) on a fresh official layout; the
+  bench Cardputer's slot stays at 2 MiB (`0x170000..0x370000`, see "External
+  USB keyboard") and hosts the extkbd image. The stock 1.25 MB M5Launcher app
+  slot is only for Launcher itself, not for apps.
 - Terminal: 16 colours only (256/truecolour approximated), 64-line
   scrollback (`SB_LINES`, cut from 128 to save 5,120 B of BSS for the back
   buffer), 40×15 cells, no underline/blink attributes.
