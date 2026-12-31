@@ -2,7 +2,7 @@
 
 *Languages: **English** | [中文](manual.zh.md)*
 
-![KeyCmd main screen: HID passthrough](/media/2026/12/cardputer-keycmd-launcher.webp)
+![KeyCmd main screen: HID passthrough](images/cardputer-keycmd-launcher.webp)
 
 *Figure 0: KeyCmd main screen (real device screenshot). The top is the status bar; the big `HID PASSTHROUGH` in the middle means keystrokes go straight to the target host.*
 
@@ -16,7 +16,7 @@ This manual is written in "from zero to productive" order: **install the firmwar
 
 ### 1.1 How the three pieces connect
 
-![Overall connection: Cardputer-Adv, KeyMod and the target host](/media/2026/12/keycmd-manual-01-hardware.webp)
+![Overall connection: Cardputer-Adv, KeyMod and the target host](images/keycmd-manual-01-hardware.webp)
 
 *Figure 1-1: overall connection. The Cardputer-Adv connects to the KeyMod over BLE; the KeyMod is plugged into the target host's USB port and looks like a USB keyboard and mouse to the host (it also provides the BLE-Eth tunnel used by SSH).*
 
@@ -33,7 +33,7 @@ This manual is written in "from zero to productive" order: **install the firmwar
 
 ### 1.2 Key names: meet these 8 keys first
 
-![Key positions quick reference](/media/2026/12/keycmd-manual-02-keys.webp)
+![Key positions quick reference](images/keycmd-manual-02-keys.webp)
 
 *Figure 1-2: the commonly used Cardputer-Adv keys and the Fn-layer arrow keys. For any combo, hold the modifier(s) first, then press the final key.*
 
@@ -46,7 +46,7 @@ This manual is written in "from zero to productive" order: **install the firmwar
 
 ### 1.3 Main screen and top status bar
 
-![Main screen and top status bar annotations](/media/2026/12/keycmd-manual-03-statusbar.webp)
+![Main screen and top status bar annotations](images/keycmd-manual-03-statusbar.webp)
 
 *Figure 1-3: annotated main screen (real device screenshot). Numbers 1–6 correspond to the descriptions.*
 
@@ -69,7 +69,7 @@ Every step in this section gives the **command to type**, the **screen you shoul
 
 ### 2.0 Choose a route: with M5Launcher or standalone
 
-![Comparison of the two install routes](/media/2026/12/keycmd-manual-04-install-choose-official.webp)
+![Comparison of the two install routes](images/keycmd-manual-04-install-choose-official.webp)
 
 *Figure 2-1: the two install routes. To keep the M5Launcher menu and coexist with other Cardputer apps, pick route A (official M5Launcher 3.1.0); to run KeyCmd only and keep it simple, pick route B.*
 
@@ -82,7 +82,7 @@ Every step in this section gives the **command to type**, the **screen you shoul
 | Upgrading | Power-cycle, then `lc_upload.py --mode overwrite` (replaces the same slot in place) | Flash the merged image to `0x0` again |
 | Space used | Launcher 1.31 MB + KeyCmd slot about 1.73 MB (default build, 64 KB aligned: 0x1B0000; an old 0x1D0000 slot can also be overwritten in place), ~4.8 MB free | Takes the whole 7 MB `factory` partition |
 
-![Comparison of the two partition layouts](/media/2026/12/keycmd-manual-08-partitions-official.webp)
+![Comparison of the two partition layouts](images/keycmd-manual-08-partitions-official.webp)
 
 *Figure 2-2: how flash is divided within 8 MB for both layouts. Both layouts keep `nvs` at `0x9000` (20 KB), so switching or upgrading without erasing NVS preserves WiFi, API keys, SSH accounts and pairing info.*
 
@@ -98,7 +98,7 @@ Every step in this section gives the **command to type**, the **screen you shoul
 
 ### 2.1 Before installing: wiring, tools, serial port
 
-![Preparation: wiring, tools and the serial port](/media/2026/12/keycmd-manual-05-install-prepare.webp)
+![Preparation: wiring, tools and the serial port](images/keycmd-manual-05-install-prepare.webp)
 
 *Figure 2-3: preparation. Install esptool and pyserial on the computer, connect the USB-C cable to the Cardputer, note the serial port name.*
 
@@ -144,7 +144,7 @@ Outputs are in `cardputer-keymod/.pio/build/m5stack-cardputer-extkbd/`: `firmwar
 
 ### 2.2 Route A: official M5Launcher 3.1.0 (5 steps, step by step)
 
-![Route A install steps](/media/2026/12/keycmd-manual-06-install-steps-A-official.webp)
+![Route A install steps](images/keycmd-manual-06-install-steps-A-official.webp)
 
 *Figure 2-4: the whole route A flow (official M5Launcher 3.1.0). Steps 1–5 install; step 6 is the command for later upgrades.*
 
@@ -179,7 +179,7 @@ Unplug and replug USB-C (or toggle the power switch); the screen shows this line
 Press the button to enter the Launcher!
 ```
 
-![Launcher bootscreen and the 5-second window](/media/2026/12/keycmd-manual-07-launcher-boot.webp)
+![Launcher bootscreen and the 5-second window](images/keycmd-manual-07-launcher-boot.webp)
 
 *Figure 2-5: Launcher bootscreen (redrawn from the real serial output) and its 5-second window. It only appears on a fresh power-on, or when waking from deep sleep via INFO page `z` → `Enter` (see 8.1); a soft reboot from inside KeyCmd does not pass through it.*
 
@@ -220,7 +220,7 @@ python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode ove
 
 ### 2.3 Route B: standalone (2 steps, step by step)
 
-![Route B install steps](/media/2026/12/keycmd-manual-09-install-steps-B.webp)
+![Route B install steps](images/keycmd-manual-09-install-steps-B.webp)
 
 *Figure 2-6: the whole route B flow: one flash, reboot straight in; on the right is an excerpt of the successful terminal output.*
 
@@ -241,7 +241,7 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 
 ### 2.4 Signs of success: compare the terminal output
 
-![Terminal output of a successful install](/media/2026/12/keycmd-manual-10-terminal-verify-official.webp)
+![Terminal output of a successful install](images/keycmd-manual-10-terminal-verify-official.webp)
 
 *Figure 2-7: example install and verification output (excerpt from a real device; timings vary by machine). The upper half, `lc_cmd.py "partitions"`, must be run while on the Launcher bootscreen or menu; the lower half is typical `lc_upload.py` output (about 1 minute measured with official 3.1.0).*
 
@@ -266,7 +266,7 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 
 ## 3. Connecting the KeyMod (Bluetooth)
 
-![KeyMod connection flow](/media/2026/12/keycmd-manual-11-ble-flow.webp)
+![KeyMod connection flow](images/keycmd-manual-11-ble-flow.webp)
 
 *Figure 3-1: the whole flow from power-on to ready (real screenshots + flow chart). When already paired it takes the green fast path (~2 s); the first connection additionally goes through Pairing / bonding.*
 
@@ -300,7 +300,7 @@ Once paired, each boot scans and reconnects encrypted, usually in about 2 second
 
 ## 4. The five pages and basic operation
 
-![Map of the five pages](/media/2026/12/keycmd-manual-12-tabs-map.webp)
+![Map of the five pages](images/keycmd-manual-12-tabs-map.webp)
 
 *Figure 4-1: overview of the five pages (real screenshot thumbnails) + how to switch.*
 
@@ -340,13 +340,13 @@ The Cardputer-Adv thumb keyboard is tiny, but it is painful for **WiFi passwords
 
 ### 5.1 Phone web keyboard (WiFi; included in the default firmware)
 
-![Web keyboard page real screenshot](/media/2026/12/keycmd-manual-shot-webkbd.webp)
+![Web keyboard page real screenshot](images/keycmd-manual-shot-webkbd.webp)
 
 *Figure 5-1: the web keyboard page opened with `w` on the INFO page (real screenshot, IP masked). Large green text is the Cardputer's IP; amber text is this boot's path `/w/<token>`; below are the port and counters and the currently focused text field.*
 
 **First look at the four-step flow (figure 5-2)**: enter the menu → press `w` on the INFO page → copy the URL shown on screen → open it on the phone, select the text field on the Cardputer first, then send from the phone.
 
-![Phone web keyboard four-step flow](/media/2026/12/keycmd-manual-24-webkbd-steps-v2.webp)
+![Phone web keyboard four-step flow](images/keycmd-manual-24-webkbd-steps-v2.webp)
 
 *Figure 5-2: phone web keyboard in four steps (real screenshots + numbered hints; follow the ①→②→③→④ arrows). ① The last item in the scan page footer, `Fn+Tab:menu`, enters the menu (works without a KeyMod link); ② press `3` for the INFO page — `h:ext w:web kbd` at the start of the third footer line means `w` is available; ③ the screen shows the IP and this boot's `/w/<token>` (IP masked); ④ open that URL in the phone browser, first press `Enter` on the Cardputer to open a text field, then send.*
 
@@ -368,7 +368,7 @@ The Cardputer-Adv thumb keyboard is tiny, but it is painful for **WiFi passwords
 - **A row of special keys**: `Esc`, `Tab`, `⌫` (Backspace), `Del`, `←` `↑` `↓` `→`, `Enter` (wide button).
 - A footer hint: open a text field on the Cardputer first; printable ASCII only.
 
-![Phone web keyboard page annotations](/media/2026/12/keycmd-manual-25-webkbd-phone-annotated.webp)
+![Phone web keyboard page annotations](images/keycmd-manual-25-webkbd-phone-annotated.webp)
 
 *Figure 5-3: phone web keyboard page annotations (rendered from the HTML embedded in the firmware; the status bar example has `API Key` focused). ① Status bar `<field name> · N chars · Q queued`, refreshed every 1.5 s; ② single-line input, paste and phone password managers work; ③ `Send` sends text only, `Send + Enter` also presses the submit key afterwards; ④ row of special keys `Esc` / `Tab` / `Backspace` / `Del` / arrows / `Enter`; ⑤ send log and footer hint.*
 
@@ -400,7 +400,7 @@ The Cardputer-Adv thumb keyboard is tiny, but it is painful for **WiFi passwords
 
 **The idea**: turn the direction around. Normally the KeyMod is a USB keyboard/mouse plugged into the target host; now, through a **USB-C OTG adapter** (C male → A female, matching the KeyMod Plus USB-A plug), plug it into the Cardputer-Adv's own USB-C port, and the ESP32-S3 acts as a **USB Host**, enumerating the KeyMod as a standard USB HID keyboard. Text typed on the KeyCmd phone app (over BLE to the KeyMod) or on any ordinary USB keyboard then goes into KeyCmd on the Cardputer. **The KeyMod firmware needs no change.**
 
-![USB external keyboard wiring and INFO page annotations](/media/2026/12/keycmd-manual-26-extkbd-wiring-v2.webp)
+![USB external keyboard wiring and INFO page annotations](images/keycmd-manual-26-extkbd-wiring-v2.webp)
 
 *Figure 5-4: USB external keyboard wiring and INFO page annotations. Top: the wiring chain — phone KeyCmd app →BLE→ KeyMod (USB-A male) →OTG adapter (C male → A female)→ Cardputer-Adv USB-C (Host). Bottom: real INFO page screenshot (LAN address masked): ① `Fn+Tab` for the menu, then `3` for INFO; ② the `ExtKbd` status row (shown off: `ExtKbd OFF h:toggle USB host`); ③ the third footer line `h:ext w:web kbd z:sleep->launcher` — `h` toggles the USB external keyboard, `w` opens the web keyboard page of 5.1, `z` deep-sleeps for 2 s and wakes into the M5Launcher bootscreen (see 8.1).*
 
@@ -419,7 +419,7 @@ The Cardputer-Adv thumb keyboard is tiny, but it is painful for **WiFi passwords
 | `ExtKbd ON  kbd=1 keys=N h:off` (green) | USB keyboard enumerated, `kbd=1`; `keys` is the count of received keys |
 | `ExtKbd kbd=0 BLE in 11s h:off` (amber) | Entered Host automatically at boot because `pref=1`; falls back if no USB keyboard appears within 12 s (see below) |
 
-![ExtKbd status row states and the 12-second fallback timeline](/media/2026/12/keycmd-manual-27-extkbd-states.webp)
+![ExtKbd status row states and the 12-second fallback timeline](images/keycmd-manual-27-extkbd-states.webp)
 
 *Figure 5-5: the five states of the INFO page `ExtKbd` row (redrawn with the exact on-screen colours) and what they mean; at the bottom is the 12-second fallback timeline when `pref=1` auto-enters Host at boot — enumerate a keyboard within 0–12 s and it turns green; with no keyboard at 12 s `pref` is cleared to 0 and the device reboots back to BLE + serial mode.*
 
@@ -456,7 +456,7 @@ On the `HID PASSTHROUGH` screen (see figure 1-3), keys pressed on the Cardputer 
 
 ### 6.2 Mouse control (three ways)
 
-![Three ways to control the mouse](/media/2026/12/keycmd-manual-13-mouse-modes.webp)
+![Three ways to control the mouse](images/keycmd-manual-13-mouse-modes.webp)
 
 *Figure 6-1: the three ways into the mouse layer and when each suits you.*
 
@@ -476,7 +476,7 @@ On the `HID PASSTHROUGH` screen (see figure 1-3), keys pressed on the Cardputer 
 - While held: `;` `,` `.` `/` (the Fn-layer arrow keys) move the pointer, tilting the device also moves it; `z`/`x`/`c` click; `w`/`s` scroll the wheel.
 - Releasing the keys immediately returns to normal typing — no mode switch needed, handy for a quick pointer nudge.
 
-![Mouse layer real screenshot](/media/2026/12/keycmd-manual-shot-mouse-layer.webp)
+![Mouse layer real screenshot](images/keycmd-manual-shot-mouse-layer.webp)
 
 *Figure 6-2: real mouse-mode screenshot: the top shows `KM -55dB`, big text `MOUSE LAYER`, and the hint `Ctrl:L  Opt:R  z/x/c:left/mid/right  w/s:wheel` below.*
 
@@ -494,7 +494,7 @@ Type these commands in the serial console (stored in NVS, persistent across rebo
 
 ## 7. MACRO: macros
 
-![Macro flow and syntax](/media/2026/12/keycmd-manual-14-macro-flow.webp)
+![Macro flow and syntax](images/keycmd-manual-14-macro-flow.webp)
 
 *Figure 7-1: the load, select, run and maintain flow for macros, plus an example script and common syntax.*
 
@@ -532,7 +532,7 @@ key enter
 
 ## 8. INFO: status, media keys and back to M5Launcher
 
-![INFO page annotations](/media/2026/12/keycmd-manual-15-info-annotated-v2.webp)
+![INFO page annotations](images/keycmd-manual-15-info-annotated-v2.webp)
 
 *Figure 8-1: real INFO page screenshot with numbered descriptions.*
 
@@ -552,7 +552,7 @@ Press `1`–`5` to jump directly to another page; in menu mode these media keys 
 
 ### 8.1 Back to M5Launcher: the deep-sleep entry (new 2026-12-30)
 
-![Back to M5Launcher: deep-sleep entry on the INFO page](/media/2026/12/keycmd-manual-32-sleep-launcher.webp)
+![Back to M5Launcher: deep-sleep entry on the INFO page](images/keycmd-manual-32-sleep-launcher.webp)
 
 *Figure 8-2: on the INFO page press `z` → `Enter`; after 2 s of deep sleep the device wakes, passes through the M5Launcher bootscreen and either enters the Launcher menu or returns to KeyCmd automatically. ① The confirmation box is a real screenshot; ② the sleeping screen and ③ the bootscreen are redrawn from the on-screen text and serial output (not photographs); at the bottom is the measured serial log of `~sleep 1500`.*
 
@@ -597,7 +597,7 @@ Press `1`–`5` to jump directly to another page; in menu mode these media keys 
 
 ## 9. SSH: terminal over the KeyMod BLE-Eth tunnel
 
-![SSH flow and terminal operation](/media/2026/12/keycmd-manual-16-ssh-flow.webp)
+![SSH flow and terminal operation](images/keycmd-manual-16-ssh-flow.webp)
 
 *Figure 9-1: the SSH connection flow, the terminal key quick reference, and a real screenshot of the local echo terminal.*
 
@@ -605,7 +605,7 @@ Press `1`–`5` to jump directly to another page; in menu mode these media keys 
 
 ### 9.1 Filling in the connection details (the form has 7 rows)
 
-![SSH form annotations: Prof and OS rows](/media/2026/12/keycmd-manual-28-sshprof-form-annotated.webp)
+![SSH form annotations: Prof and OS rows](images/keycmd-manual-28-sshprof-form-annotated.webp)
 
 *Figure 9-2: SSH form annotations (real screenshot, demo profile 10.0.0.x). ① top status `ready`; ② the `Prof` row = the profile currently being edited; ③ the four text boxes `Host / Port / User / Pass`; ④ the `OS` row = target OS type (Enter cycles); ⑤ the `Connect` row = one-key connect; ⑥ the footer key hints change with the selected row.*
 
@@ -627,13 +627,13 @@ One Cardputer often has to reach several machines: the Mac mini at home, a Linux
 
 **First look at the four-step flow (figure 9-3)**: go to the SSH page → press `p` to open the profile list → `w/s` select a profile, `Enter` connects → to change it press `e` to go back to the form, then `Enter` on the `OS` row cycles the OS type.
 
-![SSH profiles four-step flow](/media/2026/12/keycmd-manual-29-sshprof-steps.webp)
+![SSH profiles four-step flow](images/keycmd-manual-29-sshprof-steps.webp)
 
 *Figure 9-3: the SSH profiles four-step flow (real screenshots + numbered hints; follow the ①→②→③→④ arrows; screenshots use the demo profile 10.0.0.x). ① Press `4` for the SSH page and `w/s` to select the `Prof` row; ② press `p` (or `Enter`) to open the `SSH profiles` list; ③ `w/s` select a profile, `Enter` or `c` connects to it directly; ④ `e` loads it into the form for editing; select the `OS` row and press `Enter` to cycle the target OS type (Linux → Windows in the figure).*
 
 #### The profile list (opened with `p`)
 
-![SSH profile list annotations](/media/2026/12/keycmd-manual-30-sshprof-list-annotated.webp)
+![SSH profile list annotations](images/keycmd-manual-30-sshprof-list-annotated.webp)
 
 *Figure 9-4: SSH profile list annotations. ① Title `SSH profiles 7/8` = 7 stored / 8 maximum; ② `p/Esc:back` at the top right returns to the form; ③ each row `number user@host[:port]` (port 22 is omitted); ④ green text on the right = target OS type; ⑤ the `>` highlighted row is the cursor; ⑥ footer key hints (before deleting it turns amber: `Press d again: delete #N`).*
 
@@ -666,7 +666,7 @@ One Cardputer often has to reach several machines: the Mac mini at home, a Linux
 
 #### extkbd firmware: WiFi automatically "steps aside" when connecting SSH
 
-![Profile keys, OS types and the extkbd WiFi hand-over](/media/2026/12/keycmd-manual-31-sshprof-keys-os-extkbd.webp)
+![Profile keys, OS types and the extkbd WiFi hand-over](images/keycmd-manual-31-sshprof-keys-os-extkbd.webp)
 
 *Figure 9-5: left: key quick reference and storage notes for the form / list; top right: the 5 target OS labels with their ids; bottom right: the timeline of WiFi automatically stepping aside when the extkbd build connects SSH (session init fails → WiFi stops → wait ~2 s and retry → connected → WiFi restored automatically when the session ends).*
 
@@ -701,7 +701,7 @@ Press `Fn+Esc` to close it and return to the SSH form.
 
 ### 10.1 How it works
 
-![Agent flow](/media/2026/12/keycmd-manual-17-agent-flow.webp)
+![Agent flow](images/keycmd-manual-17-agent-flow.webp)
 
 *Figure 10-1: the flow from entering a task to the execution summary, plus the four step types and the fault-tolerance mechanisms.*
 
@@ -718,7 +718,7 @@ If the model reply is invalid or the model is unreachable, KeyCmd falls back to 
 
 ### 10.2 Sending your first task, step by step
 
-![Agent task input real screenshot](/media/2026/12/keycmd-manual-shot-agent-task.webp)
+![Agent task input real screenshot](images/keycmd-manual-shot-agent-task.webp)
 
 *Figure 10-2: real screenshot of the Agent input page: after selecting Task and pressing `Enter`, type directly; the cursor `_` appears after the text.*
 
@@ -731,11 +731,11 @@ If the model reply is invalid or the model is unreachable, KeyCmd falls back to 
 
 ### 10.3 LLM / STT configuration (Agent → LLM config)
 
-![Agent network paths and the 6 config fields](/media/2026/12/keycmd-manual-18-agent-config.webp)
+![Agent network paths and the 6 config fields](images/keycmd-manual-18-agent-config.webp)
 
 *Figure 10-3: the two paths — WiFi direct and USB bridge — and the six fields of LLM config.*
 
-![LLM config real screenshot](/media/2026/12/keycmd-manual-shot-llm-config.webp)
+![LLM config real screenshot](images/keycmd-manual-shot-llm-config.webp)
 
 *Figure 10-4: real screenshot of the LLM config page (the LAN host in the API URL is masked, the Key is shown as asterisks).*
 
@@ -758,7 +758,7 @@ If the model reply is invalid or the model is unreachable, KeyCmd falls back to 
 
 ### 10.4 WiFi configuration (Agent → WiFi config)
 
-![WiFi config real screenshot](/media/2026/12/keycmd-manual-shot-wifi-config.webp)
+![WiFi config real screenshot](images/keycmd-manual-shot-wifi-config.webp)
 
 *Figure 10-5: real screenshot of the WiFi config page (SSID and IP masked).*
 
@@ -781,7 +781,7 @@ The bridge on the computer sends the actual requests; only USB bridge mode strea
 
 ### 10.5 Voice input
 
-![Voice input flow](/media/2026/12/keycmd-manual-19-voice-flow.webp)
+![Voice input flow](images/keycmd-manual-19-voice-flow.webp)
 
 *Figure 10-6: the whole voice input flow from recording to automatic planning, and error handling.*
 
@@ -796,7 +796,7 @@ The bridge on the computer sends the actual requests; only USB bridge mode strea
 
 ## 11. Upgrading and restoring firmware
 
-![Firmware upgrade and restore](/media/2026/12/keycmd-manual-20-upgrade-official.webp)
+![Firmware upgrade and restore](images/keycmd-manual-20-upgrade-official.webp)
 
 *Figure 11-1: upgrade steps and notes for each of the two installation routes.*
 
@@ -824,7 +824,7 @@ The bridge on the computer sends the actual requests; only USB bridge mode strea
 
 ## 12. Advanced: serial console (debugging / screenshots / script injection)
 
-![Serial console example](/media/2026/12/keycmd-manual-23-serial-console.webp)
+![Serial console example](images/keycmd-manual-23-serial-console.webp)
 
 *Figure 12-1: actual serial console output (`~mem`) and common commands; open the Cardputer's USB-C virtual serial port with any serial tool at 115200 8N1; normal use can ignore this.*
 
@@ -857,7 +857,7 @@ Common commands:
 
 ## 13. FAQ
 
-![Troubleshooting card](/media/2026/12/keycmd-manual-21-troubleshoot.webp)
+![Troubleshooting card](images/keycmd-manual-21-troubleshoot.webp)
 
 *Figure 13-1: a symptom-to-answer troubleshooting card; the text below explains in more detail.*
 
@@ -897,7 +897,7 @@ Common commands:
 
 ## 14. One-page cheat sheet
 
-![One-page cheat card](/media/2026/12/keycmd-manual-22-cheatsheet.webp)
+![One-page cheat card](images/keycmd-manual-22-cheatsheet.webp)
 
 *Figure 14-1: the one-page cheat card (worth a screenshot).*
 

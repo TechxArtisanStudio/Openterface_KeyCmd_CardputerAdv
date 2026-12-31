@@ -94,7 +94,7 @@ PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5st
 
 ## 文档
 
-`dist/README.md` 包含详细功能说明、串口台架控制台参考和硬件验证记录。用户手册双语：英文版 [`docs/keycmd-manual/manual.md`](docs/keycmd-manual/manual.md)（默认）、中文版 [`docs/keycmd-manual/manual.zh.md`](docs/keycmd-manual/manual.zh.md)。
+`dist/README.md` 包含详细功能说明、串口台架控制台参考和硬件验证记录。用户手册双语：英文版 [`docs/keycmd-manual/manual.md`](docs/keycmd-manual/manual.md)（默认）、中文版 [`docs/keycmd-manual/manual.zh.md`](docs/keycmd-manual/manual.zh.md)。两份手册的 38 张图都放在 `docs/keycmd-manual/images/`，用仓库内相对路径引用，在 GitHub 上直接可见。
 
 ## Blender 资源与培训视频
 

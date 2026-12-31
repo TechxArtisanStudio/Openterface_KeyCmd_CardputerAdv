@@ -271,6 +271,8 @@ project builds without fetching from upstream registries; the platform copy in
 reference and the hardware verification log. The user manual is bilingual:
 English [`docs/keycmd-manual/manual.md`](docs/keycmd-manual/manual.md) (default)
 and Chinese [`docs/keycmd-manual/manual.zh.md`](docs/keycmd-manual/manual.zh.md).
+Both manuals embed their 38 figures from `docs/keycmd-manual/images/` with
+repo-relative paths, so they render directly on GitHub.
 
 ## Blender assets & training video
 

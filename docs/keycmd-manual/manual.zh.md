@@ -2,7 +2,7 @@
 
 *语言：**中文** | [English](manual.md)*
 
-![KeyCmd 主界面：HID 透传](/media/2026/12/cardputer-keycmd-launcher.webp)
+![KeyCmd 主界面：HID 透传](images/cardputer-keycmd-launcher.webp)
 
 *图 0：KeyCmd 主界面（实机截屏）。顶部是状态栏，中间大字 HID PASSTHROUGH 表示按键会直接发给被控主机。*
 
@@ -16,7 +16,7 @@
 
 ### 1.1 三件硬件怎么连
 
-![整体连接：Cardputer-Adv、KeyMod 与被控主机](/media/2026/12/keycmd-manual-01-hardware.webp)
+![整体连接：Cardputer-Adv、KeyMod 与被控主机](images/keycmd-manual-01-hardware.webp)
 
 *图 1-1：整体连接示意。Cardputer-Adv 通过 BLE 连 KeyMod；KeyMod 插在被控主机的 USB 口上，对主机来说它就是一副 USB 键鼠（也提供 BLE-Eth 隧道供 SSH 使用）。*
 
@@ -33,7 +33,7 @@
 
 ### 1.2 按键名词：先认识这 8 个键
 
-![按键位置速查](/media/2026/12/keycmd-manual-02-keys.webp)
+![按键位置速查](images/keycmd-manual-02-keys.webp)
 
 *图 1-2：Cardputer-Adv 常用按键与 Fn 层方向键。组合键都是“先按住前面的修饰键，再按最后的键”。*
 
@@ -46,7 +46,7 @@
 
 ### 1.3 主界面与顶部状态栏
 
-![主界面与顶部状态栏标注](/media/2026/12/keycmd-manual-03-statusbar.webp)
+![主界面与顶部状态栏标注](images/keycmd-manual-03-statusbar.webp)
 
 *图 1-3：主界面标注图（实机截屏）。编号 1-6 对应图中说明。*
 
@@ -69,7 +69,7 @@
 
 ### 2.0 先选路线：带 M5Launcher 还是独立运行
 
-![两条安装路线对比](/media/2026/12/keycmd-manual-04-install-choose-official.webp)
+![两条安装路线对比](images/keycmd-manual-04-install-choose-official.webp)
 
 *图 2-1：两条安装路线。想保留 M5Launcher 菜单、和其他 Cardputer App 共存，选方式 A（官方 M5Launcher 3.1.0）；只跑 KeyCmd、图省事，选方式 B。*
 
@@ -82,7 +82,7 @@
 | 升级方式 | 重新上电后 `lc_upload.py --mode overwrite`（同一个槽原位替换） | 重新把合并镜像烧到 `0x0` |
 | 占用空间 | Launcher 1.31 MB + KeyCmd 槽约 1.73 MB（默认版按 64 KB 对齐为 0x1B0000；旧槽 0x1D0000 也能原位覆盖），剩余约 4.8 MB | 独占 7 MB `factory` 分区 |
 
-![两种分区布局对比](/media/2026/12/keycmd-manual-08-partitions-official.webp)
+![两种分区布局对比](images/keycmd-manual-08-partitions-official.webp)
 
 *图 2-2：两种布局的闪存在 8 MB 内怎么分。两种布局的 `nvs` 都在 `0x9000`（20 KB），所以切换/升级只要不擦 NVS，WiFi、API Key、SSH 账号和配对信息都保留。*
 
@@ -98,7 +98,7 @@
 
 ### 2.1 装前准备：接线、装工具、找串口
 
-![安装前准备：接线、工具与串口](/media/2026/12/keycmd-manual-05-install-prepare.webp)
+![安装前准备：接线、工具与串口](images/keycmd-manual-05-install-prepare.webp)
 
 *图 2-3：安装前准备。电脑装好 esptool 和 pyserial，USB-C 数据线连到 Cardputer，记下串口名。*
 
@@ -144,7 +144,7 @@ PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5st
 
 ### 2.2 方式 A：官方 M5Launcher 3.1.0（手把手 5 步）
 
-![方式 A 安装步骤](/media/2026/12/keycmd-manual-06-install-steps-A-official.webp)
+![方式 A 安装步骤](images/keycmd-manual-06-install-steps-A-official.webp)
 
 *图 2-4：方式 A 全流程（官方 M5Launcher 3.1.0）。前 5 步完成安装，第 6 步是以后升级用的命令。*
 
@@ -179,7 +179,7 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 Press the button to enter the Launcher!
 ```
 
-![Launcher 启动画面与 5 秒窗口](/media/2026/12/keycmd-manual-07-launcher-boot.webp)
+![Launcher 启动画面与 5 秒窗口](images/keycmd-manual-07-launcher-boot.webp)
 
 *图 2-5：Launcher 启动画面示意（按实机串口输出重绘）与 5 秒窗口。只有重新上电、或在 KeyCmd 的 INFO 页按 `z` → `Enter` 深睡唤醒（见 8.1 节）时才会出现；从 KeyCmd 里重启不会经过它。*
 
@@ -220,7 +220,7 @@ python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode ove
 
 ### 2.3 方式 B：独立运行（手把手 2 步）
 
-![方式 B 安装步骤](/media/2026/12/keycmd-manual-09-install-steps-B.webp)
+![方式 B 安装步骤](images/keycmd-manual-09-install-steps-B.webp)
 
 *图 2-6：方式 B 全流程。一步烧写、重启直达；右侧是烧录成功的终端输出节选。*
 
@@ -241,7 +241,7 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 
 ### 2.4 安装成功的标志：终端输出对照
 
-![安装成功的终端输出](/media/2026/12/keycmd-manual-10-terminal-verify-official.webp)
+![安装成功的终端输出](images/keycmd-manual-10-terminal-verify-official.webp)
 
 *图 2-7：安装与验证输出示例（实机输出节选，耗时因机器而异）。上半部分 `lc_cmd.py "partitions"` 需要在 Launcher 启动画面或菜单时执行；下半部分是 `lc_upload.py` 的典型输出（官方 3.1.0 实测约 1 分钟）。*
 
@@ -266,7 +266,7 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 
 ## 3. 连接 KeyMod（蓝牙）
 
-![连接 KeyMod 的流程](/media/2026/12/keycmd-manual-11-ble-flow.webp)
+![连接 KeyMod 的流程](images/keycmd-manual-11-ble-flow.webp)
 
 *图 3-1：从上电到 ready 的完整流程（实机截图 + 流程图）。已配对时走绿色快路径，约 2 秒；首次连接多经过一次 Pairing / bonding。*
 
@@ -300,7 +300,7 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 
 ## 4. 五个页面与基本操作
 
-![五个页面地图](/media/2026/12/keycmd-manual-12-tabs-map.webp)
+![五个页面地图](images/keycmd-manual-12-tabs-map.webp)
 
 *图 4-1：五个页面总览（实机截屏缩略图）+ 切换口诀。*
 
@@ -340,13 +340,13 @@ Cardputer-Adv 的拇指键盘小巧，但遇到 **WiFi 密码、API Key、SSH �
 
 ### 5.1 手机网页键盘（WiFi，默认固件就有）
 
-![Web keyboard 页实机截图](/media/2026/12/keycmd-manual-shot-webkbd.webp)
+![Web keyboard 页实机截图](images/keycmd-manual-shot-webkbd.webp)
 
 *图 5-1：INFO 页按 `w` 打开的网页键盘页（实机截屏，IP 已打码）。大号绿字是 Cardputer 的 IP，黄字是本次开机的路径 `/w/<token>`，下面依次是端口与计数、当前聚焦的文本框。*
 
 **先看四步全流程（图 5-2）**：进菜单 → INFO 页按 `w` → 抄下屏幕上的网址 → 手机打开网址、先在 Cardputer 上选好文本框，再在手机上发送。
 
-![手机网页键盘四步流程](/media/2026/12/keycmd-manual-24-webkbd-steps-v2.webp)
+![手机网页键盘四步流程](images/keycmd-manual-24-webkbd-steps-v2.webp)
 
 *图 5-2：手机网页键盘四步流程（实机截屏 + 编号提示，顺着 ①→②→③→④ 的箭头看）。① 扫描页底栏最后一项 `Fn+Tab:menu` 进菜单（没连 KeyMod 也行）；② 按 `3` 切到 INFO 页，底栏第三行开头的 `h:ext w:web kbd` 表示按 `w`；③ 屏幕显示 IP 与本次开机的 `/w/<token>`（IP 已打码）；④ 手机浏览器打开该网址，先在 Cardputer 上按 `Enter` 进入文本框再发送。*
 
@@ -368,7 +368,7 @@ Cardputer-Adv 的拇指键盘小巧，但遇到 **WiFi 密码、API Key、SSH �
 - **一排特殊键**：`Esc`、`Tab`、`⌫`（Backspace）、`Del`、`←` `↑` `↓` `→`、`Enter`（宽按钮）。
 - 底部一行提示：先在 Cardputer 上打开文本框，只接受可打印 ASCII。
 
-![手机网页键盘页界面标注](/media/2026/12/keycmd-manual-25-webkbd-phone-annotated.webp)
+![手机网页键盘页界面标注](images/keycmd-manual-25-webkbd-phone-annotated.webp)
 
 *图 5-3：手机网页键盘页标注（用固件内嵌 HTML 页面渲染；状态条以聚焦 `API Key` 为例）。① 状态条 `<字段名> · N chars · Q queued`，每 1.5 秒刷新；② 单行输入框，可粘贴、可调起手机密码管理器；③ `Send` 只发文字，`Send + Enter` 发完再按一次完成键；④ 特殊键一排 `Esc` / `Tab` / `Backspace` / `Del` / 方向键 / `Enter`；⑤ 发送日志与页脚提示。*
 
@@ -400,7 +400,7 @@ Cardputer-Adv 的拇指键盘小巧，但遇到 **WiFi 密码、API Key、SSH �
 
 **思路**：把方向反过来。KeyMod 平时是插在被控主机上的 USB 键鼠；现在经 **USB-C OTG 转接头**（C 公 → A 母，对应 KeyMod Plus 的 USB-A 插头）插到 Cardputer-Adv 自己的 USB-C 口上，Cardputer 的 ESP32-S3 作为 **USB Host** 把 KeyMod 枚举成一副标准 USB HID 键盘。于是手机 KeyCmd App（经 BLE 连 KeyMod）或任何普通 USB 键盘打出来的字，就输入到 Cardputer 上的 KeyCmd 里。**KeyMod 固件不用改。**
 
-![USB 外接键盘接线示意与 INFO 页标注](/media/2026/12/keycmd-manual-26-extkbd-wiring-v2.webp)
+![USB 外接键盘接线示意与 INFO 页标注](images/keycmd-manual-26-extkbd-wiring-v2.webp)
 
 *图 5-4：USB 外接键盘接线与 INFO 页标注。上方为接线流程：手机 KeyCmd App →BLE→ KeyMod（USB-A 公头）→OTG 转接头（C 公 → A 母）→ Cardputer-Adv 的 USB-C（Host）；下方为 INFO 页实机截屏（内网地址已打码）：① `Fn+Tab` 进菜单后按 `3` 切到 INFO；② `ExtKbd` 状态行（图中为关闭状态 `ExtKbd OFF h:toggle USB host`）；③ 底栏第三行 `h:ext w:web kbd z:sleep->launcher` —— `h` 开关 USB 外接键盘，`w` 进 5.1 节的网页键盘页，`z` 深睡 2 秒后唤醒到 M5Launcher 启动画面（见 8.1 节）。*
 
@@ -419,7 +419,7 @@ Cardputer-Adv 的拇指键盘小巧，但遇到 **WiFi 密码、API Key、SSH �
 | `ExtKbd ON  kbd=1 keys=N h:off`（绿色） | 已枚举到 USB 键盘，`kbd=1`；`keys` 是收到的按键数 |
 | `ExtKbd kbd=0 BLE in 11s h:off`（琥珀色） | 开机时 `pref=1` 自动进入 Host，12 秒内没等到 USB 键盘就自动回退（见下） |
 
-![ExtKbd 状态行对照与 12 秒回退时间线](/media/2026/12/keycmd-manual-27-extkbd-states.webp)
+![ExtKbd 状态行对照与 12 秒回退时间线](images/keycmd-manual-27-extkbd-states.webp)
 
 *图 5-5：INFO 页 `ExtKbd` 状态行 5 种状态（按屏幕原样配色重绘）与含义；底部是开机 `pref=1` 自动进入 Host 时的 12 秒回退时间线——`0–12 s` 内枚举到键盘就变绿，`12 s` 仍无键盘就清 `pref=0` 并重启回 BLE + 串口模式。*
 
@@ -456,7 +456,7 @@ Cardputer-Adv 的拇指键盘小巧，但遇到 **WiFi 密码、API Key、SSH �
 
 ### 6.2 鼠标控制（三种方式）
 
-![鼠标控制的三种方式](/media/2026/12/keycmd-manual-13-mouse-modes.webp)
+![鼠标控制的三种方式](images/keycmd-manual-13-mouse-modes.webp)
 
 *图 6-1：三种进入鼠标层的方式和各自适用场景。*
 
@@ -476,7 +476,7 @@ Cardputer-Adv 的拇指键盘小巧，但遇到 **WiFi 密码、API Key、SSH �
 - 按住期间：`;` `,` `.` `/`（即 Fn 层的方向键）移动指针，倾斜机身也能移动；`z`/`x`/`c` 点击；`w`/`s` 滚轮。
 - 松开按键立即恢复普通打字，不用切换模式，适合临时挪一下指针。
 
-![鼠标层实机画面](/media/2026/12/keycmd-manual-shot-mouse-layer.webp)
+![鼠标层实机画面](images/keycmd-manual-shot-mouse-layer.webp)
 
 *图 6-2：鼠标模式实机截屏：顶部显示 `KM -55dB`，大字 `MOUSE LAYER`，下方提示 `Ctrl:L  Opt:R  z/x/c:left/mid/right  w/s:wheel`。*
 
@@ -494,7 +494,7 @@ Cardputer-Adv 的拇指键盘小巧，但遇到 **WiFi 密码、API Key、SSH �
 
 ## 7. MACRO：宏
 
-![宏流程与语法](/media/2026/12/keycmd-manual-14-macro-flow.webp)
+![宏流程与语法](images/keycmd-manual-14-macro-flow.webp)
 
 *图 7-1：宏的加载、选择、运行、维护流程，以及示例脚本和常用语法。*
 
@@ -532,7 +532,7 @@ key enter
 
 ## 8. INFO：状态、媒体键与回 M5Launcher
 
-![INFO 页标注](/media/2026/12/keycmd-manual-15-info-annotated-v2.webp)
+![INFO 页标注](images/keycmd-manual-15-info-annotated-v2.webp)
 
 *图 8-1：INFO 页实机截屏与编号说明。*
 
@@ -552,7 +552,7 @@ key enter
 
 ### 8.1 回 M5Launcher：深睡入口（2026-12-30 新增）
 
-![回 M5Launcher：Info 页深睡入口](/media/2026/12/keycmd-manual-32-sleep-launcher.webp)
+![回 M5Launcher：Info 页深睡入口](images/keycmd-manual-32-sleep-launcher.webp)
 
 *图 8-2：Info 页按 `z` → `Enter`，深睡 2 秒后唤醒，经过 M5Launcher 启动画面进入 Launcher 菜单或自动回到 KeyCmd。① 确认框为实机截屏；② 深睡屏与 ③ 启动画面按屏幕文字和串口输出重绘（非实拍）；底部为 `~sleep 1500` 实测串口日志。*
 
@@ -597,7 +597,7 @@ key enter
 
 ## 9. SSH：通过 KeyMod 的 BLE-Eth 隧道连终端
 
-![SSH 流程与终端操作](/media/2026/12/keycmd-manual-16-ssh-flow.webp)
+![SSH 流程与终端操作](images/keycmd-manual-16-ssh-flow.webp)
 
 *图 9-1：SSH 连接流程、终端键位速查，以及本地回显终端实机截图。*
 
@@ -605,7 +605,7 @@ key enter
 
 ### 9.1 填写连接信息（表单有 7 行）
 
-![SSH 表单标注：Prof 与 OS 行](/media/2026/12/keycmd-manual-28-sshprof-form-annotated.webp)
+![SSH 表单标注：Prof 与 OS 行](images/keycmd-manual-28-sshprof-form-annotated.webp)
 
 *图 9-2：SSH 表单界面标注（实机截屏，演示档案 10.0.0.x）。① 顶部状态 `ready`；② `Prof` 行 = 当前正在编辑的档案；③ `Host / Port / User / Pass` 四个文本框；④ `OS` 行 = 目标系统类型（按 Enter 循环）；⑤ `Connect` 行 = 一键连接；⑥ 底栏按键提示随选中行变化。*
 
@@ -627,13 +627,13 @@ key enter
 
 **先看四步全流程（图 9-3）**：进 SSH 页 → `p` 打开档案列表 → `w/s` 选档案、`Enter` 连接 → 需要改就 `e` 回表单，`OS` 行 `Enter` 切换系统类型。
 
-![SSH 档案四步流程](/media/2026/12/keycmd-manual-29-sshprof-steps.webp)
+![SSH 档案四步流程](images/keycmd-manual-29-sshprof-steps.webp)
 
 *图 9-3：SSH 档案四步流程（实机截屏 + 编号提示，顺着 ①→②→③→④ 的箭头看；截图为演示档案 10.0.0.x）。① 按 `4` 进 SSH 页，`w/s` 选到 `Prof` 行；② 按 `p`（或 `Enter`）打开 `SSH profiles` 列表；③ `w/s` 选档案，`Enter` 或 `c` 直接连接它；④ `e` 载入表单编辑，选中 `OS` 行按 `Enter` 切换目标系统类型（图中 Linux → Windows）。*
 
 #### 档案列表（按 `p` 打开）
 
-![SSH 档案列表标注](/media/2026/12/keycmd-manual-30-sshprof-list-annotated.webp)
+![SSH 档案列表标注](images/keycmd-manual-30-sshprof-list-annotated.webp)
 
 *图 9-4：SSH 档案列表界面标注。① 标题 `SSH profiles 7/8` = 已存 7 条 / 上限 8 条；② 右上角 `p/Esc:back` 返回表单；③ 每行 `序号 user@host[:port]`（端口 22 省略）；④ 右侧绿字 = 目标 OS 类型；⑤ `>` 高亮行是光标所在；⑥ 底栏按键提示（删除前会变琥珀色 `Press d again: delete #N`）。*
 
@@ -666,7 +666,7 @@ key enter
 
 #### extkbd 版固件：连接 SSH 时 WiFi 会自动“让路”
 
-![档案按键、OS 类型与 extkbd 的 WiFi 让路](/media/2026/12/keycmd-manual-31-sshprof-keys-os-extkbd.webp)
+![档案按键、OS 类型与 extkbd 的 WiFi 让路](images/keycmd-manual-31-sshprof-keys-os-extkbd.webp)
 
 *图 9-5：左：表单 / 列表的按键速查与存储说明；右上：5 种目标 OS 标签与对应 id；右下：extkbd 版连接 SSH 时 WiFi 自动让路的时间线（申请会话失败 → 停 WiFi → 等 ~2 秒重试 → 连接成功 → 会话结束自动恢复 WiFi）。*
 
@@ -701,7 +701,7 @@ extkbd 版固件多了 USB Host 协议栈（静态 RAM 多占约 33 KB），开�
 
 ### 10.1 它怎么工作
 
-![Agent 流程](/media/2026/12/keycmd-manual-17-agent-flow.webp)
+![Agent 流程](images/keycmd-manual-17-agent-flow.webp)
 
 *图 10-1：Agent 从输入任务到执行汇总的流程，以及四种步骤类型和容错机制。*
 
@@ -718,7 +718,7 @@ extkbd 版固件多了 USB Host 协议栈（静态 RAM 多占约 33 KB），开�
 
 ### 10.2 手把手发第一个任务
 
-![Agent 任务输入实机截图](/media/2026/12/keycmd-manual-shot-agent-task.webp)
+![Agent 任务输入实机截图](images/keycmd-manual-shot-agent-task.webp)
 
 *图 10-2：Agent 输入页实机截图：选中 Task 按 `Enter` 后直接打字，光标 `_` 会显示在文字后。*
 
@@ -731,11 +731,11 @@ extkbd 版固件多了 USB Host 协议栈（静态 RAM 多占约 33 KB），开�
 
 ### 10.3 LLM / STT 配置（Agent → LLM config）
 
-![Agent 联网路径与 6 个配置字段](/media/2026/12/keycmd-manual-18-agent-config.webp)
+![Agent 联网路径与 6 个配置字段](images/keycmd-manual-18-agent-config.webp)
 
 *图 10-3：WiFi 直连与 USB 桥接两条路径，以及 LLM config 的 6 个字段说明。*
 
-![LLM config 实机截图](/media/2026/12/keycmd-manual-shot-llm-config.webp)
+![LLM config 实机截图](images/keycmd-manual-shot-llm-config.webp)
 
 *图 10-4：LLM config 页实机截图（API 地址里的内网主机已打码，Key 显示为星号）。*
 
@@ -758,7 +758,7 @@ extkbd 版固件多了 USB Host 协议栈（静态 RAM 多占约 33 KB），开�
 
 ### 10.4 WiFi 配置（Agent → WiFi config）
 
-![WiFi config 实机截图](/media/2026/12/keycmd-manual-shot-wifi-config.webp)
+![WiFi config 实机截图](images/keycmd-manual-shot-wifi-config.webp)
 
 *图 10-5：WiFi config 页实机截图（SSID 与 IP 已打码）。*
 
@@ -781,7 +781,7 @@ python3 cardputer-keymod/tools/llm_bridge.py --port /dev/cu.usbmodem21101
 
 ### 10.5 语音输入
 
-![语音输入流程](/media/2026/12/keycmd-manual-19-voice-flow.webp)
+![语音输入流程](images/keycmd-manual-19-voice-flow.webp)
 
 *图 10-6：语音输入从录音到自动规划的完整流程与出错处理。*
 
@@ -796,7 +796,7 @@ python3 cardputer-keymod/tools/llm_bridge.py --port /dev/cu.usbmodem21101
 
 ## 11. 固件升级与恢复
 
-![固件升级与恢复](/media/2026/12/keycmd-manual-20-upgrade-official.webp)
+![固件升级与恢复](images/keycmd-manual-20-upgrade-official.webp)
 
 *图 11-1：两种安装方式各自的升级步骤与注意事项。*
 
@@ -824,7 +824,7 @@ python3 cardputer-keymod/tools/llm_bridge.py --port /dev/cu.usbmodem21101
 
 ## 12. 高级：串口控制台（调试 / 截图 / 脚本注入）
 
-![串口控制台示例](/media/2026/12/keycmd-manual-23-serial-console.webp)
+![串口控制台示例](images/keycmd-manual-23-serial-console.webp)
 
 *图 12-1：串口控制台的实际输出（`~mem`）和常用命令；用任意串口工具打开 Cardputer 的 USB-C 虚拟串口，115200 8N1，普通使用可以忽略。*
 
@@ -857,7 +857,7 @@ python3 cardputer-keymod/tools/llm_bridge.py --port /dev/cu.usbmodem21101
 
 ## 13. 常见问题（FAQ）
 
-![常见问题排查卡](/media/2026/12/keycmd-manual-21-troubleshoot.webp)
+![常见问题排查卡](images/keycmd-manual-21-troubleshoot.webp)
 
 *图 13-1：按症状查答案的排查卡；更详细的解释见下方文字。*
 
@@ -897,7 +897,7 @@ python3 cardputer-keymod/tools/llm_bridge.py --port /dev/cu.usbmodem21101
 
 ## 14. 一页速查表
 
-![一页速查卡](/media/2026/12/keycmd-manual-22-cheatsheet.webp)
+![一页速查卡](images/keycmd-manual-22-cheatsheet.webp)
 
 *图 14-1：一页速查卡（建议截图保存）。*
 
