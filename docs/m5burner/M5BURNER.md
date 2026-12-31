@@ -290,14 +290,15 @@ Chinese:
       version `1.0.0` (2026-12-31), file is the merged image on M5Burner OSS, sha256 matches
       `dist/KeyCmd-v1.0.0-factory.bin` (`3114422a…91130c`); `install.format=merged`,
       `ao=65536` (0x10000), `as=1,774,048`. The M5Launcher 3.x OTA menu reads this catalog, so
-      searching `KeyCmd` on the device installs it over the air (Launcher extracts the app from the merged image)
+      searching `KeyCmd` on the device installs it over the air (Launcher extracts the app from the merged image) — exercised on the bench device 2026-12-31, see the Launcher OTA item below
 - [x] Hardware regression: M5Burner desktop app 3.0.0 (macOS) flashed `KeyCmd-v1.0.0-factory.bin` at `0x0` (2026-12-31 12:26),
       output `Hash of data verified.` / `Burn successfully`; after reboot serial prints `[boot] KeyCmd v1.0.0 (default build)`;
       `tools/keycmd_regress.py --port /dev/cu.usbmodem21201 --tls-rounds 0`: 16 passed / 0 warnings / 2 failed
       (both failures were WiFi items because the `0x0` whole-flash write cleared NVS: `[wifi] config ssid=(none) configured=0`, expected);
       everything else passed: framebuffer, microSD 17 macros, BLE KeyMod/bond/GATT, BLE-Eth probe, 17 built-in macros, plan, HID F20, heartbeat.
       Re-entered WiFi (`~wifi save <ssid> <pass>`) and re-ran: **18 passed / 0 warnings / 0 failed** (`REGRESSION OK`), both WiFi items now green
-- [ ] Todo: run Launcher → OTA → KeyCmd once on a device (needs manual taps); re-enter LLM/STT/SSH credentials on the device
+- [x] Launcher OTA on a real device (2026-12-31 15:00): official M5Launcher 3.1.0 flashed to `0x0..0x9000` + `0x10000..` (NVS untouched); WiFi joined from the Launcher console and the Launcher WUI answered HTTP 200; OTA menu → `[Refine Search]` → `Order by latest` → KeyCmd → `OTA Install` printed `HTTP install 1774048 bytes, stream` → `Restarting` → `[boot] KeyCmd v1.0.0 (default build)` in ~31 s; new slot `keycmd` @ `0x170000`, size `0x1C0000`, byte-identical to `dist/keycmd-app.bin` (`1c593036…1b6aed`); WiFi, BLE bond and `kmcomp` settings preserved; `keycmd_regress.py` 18 passed / 0 failed (`REGRESSION OK`). Details in `launcher/README.md` §"LauncherHub OTA install"
+- [ ] Remaining manual step: LLM/STT/SSH credentials are not set on the device (`[llm] … keylen=0 mode=mock`, `[ssh] … passlen=0`); fill them in with the device keyboard, and rotate the M5Burner/LauncherHub account password if it was shared outside the team
 
 ## 9. Facts verified this time
 
@@ -346,7 +347,14 @@ Chinese:
 - 12:39 WiFi restored: `~wifi save <ssid> <pass>` → `[wifi] saved ssid=<ssid> passlen=8 -> 1`, persisted in NVS, after
   reconnecting `status=on <bench-ip> rssi=-30dBm` (gotip=1). Re-ran `tools/keycmd_regress.py --port /dev/cu.usbmodem21201
   --tls-rounds 0`: **18 passed / 0 warnings / 0 failed** (RESULT: REGRESSION OK), including both WiFi items (auto-join after reboot, status=on).
-- Todo: run Launcher → OTA → KeyCmd once on a real device (needs manual taps); LLM/STT/SSH credentials must be re-entered on the device.
+- 15:00 Launcher OTA verified: official Launcher 3.1.0 (NVS preserved, `Launcher 3.1.0`), WiFi from the console, menu OTA → `[Refine Search]` → `Order by latest` → KeyCmd → `OTA Install`:
+  `getInfo: GET ok status=200 bytes=635` → `HTTP install 1774048 bytes, stream` → `Writing table` → `Setting boot` → `BLE bonds: ?(5) -> keycmd` →
+  `App registry: save label=keycmd name=KeyCmd … source=KeyCmd.1.0.0.bin ok=1` → `Restarting` → `[boot] Turned on because … --> 12` →
+  `[boot] KeyCmd v1.0.0 (default build)`. Partition `keycmd` @ `0x170000` / `0x1C0000`, flash content sha256 `1c593036…1b6aed` = `dist/keycmd-app.bin`.
+  Boot: `[wifi] config … configured=1`, `[km] bonding done ok=1` (no re-pair), `[km] ready rssi=-63 mtu=247`, `[wifi] got_ip <bench-ip> rssi=-30`, `[webkbd] listening`.
+  Regression 18 passed / 0 warnings / 0 failed (`REGRESSION OK`); a first run right after the OTA was 16/2 only because the 5 s boot capture ended before `[km] ready`.
+  Full log in `dist/README.md` §"M5Launcher — LauncherHub OTA install (verified 2026-12-31)".
+- Remaining: LLM/STT/SSH credentials are not on the device yet (`llm keylen=0 mode=mock`, `ssh passlen=0`); enter them on the device.
 - Reproduction scripts (temporary): `/tmp/pw/reg_submit.js` (register + captcha), `/tmp/pw/login.js` (login), `/tmp/pw/upload.js` (fill the form, submits only when `SUBMIT=1`), `/tmp/pw/publish.js` (make public), `/tmp/pw/verify.js` (read back the record).
 
 ## 11. M5Burner desktop app flashing steps (macOS, verified 2026-12-31)

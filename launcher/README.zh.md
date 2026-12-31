@@ -19,7 +19,7 @@
 
 Launcher 的 WUI 或 SD 卡安装也用同一个 `keycmd-app.bin`（这里没实测：没插 SD 卡，WebUI 也没测）。
 
-也可以在线安装：KeyCmd v1.0.0 已进入 Launcher 在线目录（OTA 菜单搜 `KeyCmd`），数据来自 LauncherHub（fid `2138449841549950978`）。LauncherHub 存的是合并的 M5Burner 镜像，标注 app 偏移 `0x10000`、大小 1,774,048 B，Launcher 会自行从中提取 app——不需要线缆或 SD 卡。
+也可以在线安装：KeyCmd v1.0.0 已进入 Launcher 在线目录（OTA 菜单搜 `KeyCmd`），数据来自 LauncherHub（fid `2138449841549950978`）。LauncherHub 存的是合并的 M5Burner 镜像，标注 app 偏移 `0x10000`、大小 1,774,048 B，Launcher 会自行从中提取 app——不需要线缆或 SD 卡。2026-12-31 已在样机上实测（见下面「LauncherHub OTA」一节）。
 
 观察到的结果：
 
@@ -41,6 +41,35 @@ Launcher 的 WUI 或 SD 卡安装也用同一个 `keycmd-app.bin`（这里没实
 - 进 Launcher 菜单需要开机/深睡复位；普通复位（USB 串口、看门狗、`reboot`）直接启动选中的应用。
 - 官方 3.1.0 的串口上传即使在 57 s 也没触发任务看门狗（下面的补丁 0002 只对我们用 KeyCmd platform 配置自建的 Launcher 需要，那种情况下同样的上传约 30 s 就会触发）。
 - 之前自定义布局的旧数据可能留在新的空闲区（例如旧的 `0x420000` 槽）；Launcher 会忽略未分区的字节，新槽会覆盖它们。
+
+## LauncherHub OTA 安装（2026-12-31 实机验证）
+
+在样机上烧入原厂官方 M5Launcher 3.1.0（`Launcher-m5stack-cardputer.bin`，1,386,928 B，sha256 `5f3f74c8…ecb25a`），只写 `0x0..0x9000` + `0x10000..`（NVS 区 `0x9000..0xE000` 未动），此时是一个没有安装任何应用的干净 Launcher。KeyCmd v1.0.0 完全通过设备上的 OTA 菜单安装，只用 Launcher 串口控制台驱动（`nav` + 按日志关键字同步，没有再用线刷写 KeyCmd）：
+
+1. 启动画面 → `SelPress` → 菜单（没插 SD 卡，第一项就是 `OTA`）。
+2. `OTA` → LauncherHub 列表（默认 `order_by=downloads`，472 条，KeyCmd 排得很靠后）→ `[Refine Search]` → `Order by latest` → KeyCmd 是第 3 项（index 3）→ `SelPress`。
+3. 详情请求 `getInfo: GET ok status=200 bytes=635` → `SelPress` → `OTA Install`。
+4. 安装日志：`Display Red Stripe: Installing FW` → `HTTP install 1774048 bytes, stream` → `Writing table` → `Setting boot` → `BLE bonds: ?(5) -> keycmd` → `App registry: save label=keycmd name=KeyCmd fat= spiffs= appNum=35787186 source=KeyCmd.1.0.0.bin ok=1` → `Restarting` → `rst:0xc (RTC_SW_CPU_RST),boot:0x2b` → `[boot] Turned on because (1= POWERON_RESET or 5==ESP_RST_DEEPSLEEP) --> 12` → `[boot] KeyCmd v1.0.0 (default build)`。从点 `OTA Install` 到 KeyCmd 启动约 31 s。
+
+观察到的结果：
+
+| 项目 | 结果 |
+| --- | --- |
+| Launcher | `Launcher 3.1.0`（原厂官方版），默认分区表 `app0` 0x10000/0x150000、`coredump` 0x160000/0x10000、空闲 0x170000..0x800000 |
+| Launcher 控制台配网 | `wifi connect <ssid> <pass>` → `OK connected to <ssid>, ip=<bench-ip>`；Launcher WUI 也起来了，`GET http://<bench-ip>/` 返回 HTTP 200（`Usr: admin Pwd: launcher`） |
+| OTA 创建的槽 | `keycmd` `app` @ `0x170000`，大小 `0x1C0000`（1792 KB）——1,774,048 B 按 64 KB 对齐，布局与串口安装相同，但比旧的 `0x1D0000` 小一档 |
+| 槽内容 | sha256 `1c593036…1b6aed` = `dist/keycmd-app.bin`（逐字节一致） |
+| OTA 后的 NVS | 未被改动：`[wifi] config ssid=<ssid> passlen=8 configured=1`、`[ssh] prefs load …`、`[llm] config …`、`[macro] selftest ok … files=17 sd=1` |
+| BLE 绑定 | 经过 Launcher 暂存切换后仍在：`[km] bonding done ok=1`、`[km] ready rssi=-63 mtu=247 noRsp=1`（无需重新配对） |
+| 启动后 WiFi | `[wifi] got_ip <bench-ip> rssi=-30`、`[webkbd] listening http://<bench-ip>/w/…` |
+| 回归 | `tools/keycmd_regress.py --port /dev/cu.usbmodem21201 --tls-rounds 0`：18 通过 / 0 警告 / 0 失败（`REGRESSION OK`） |
+
+驱动 Launcher 时见到的几个小坑：
+- 菜单刚出现的第一秒内发 `wifi connect` 可能回 `ERR wrong password`；原样重发即可连上。
+- Launcher 控制台在 `wifi …` 后会打印 `saveConfigs: failed to open config.conf for writing` / `write failed (written=0)`；WiFi 配置实际仍然写进了 NVS（`OK connected`，重启后仍在）。
+- OTA 完成、绑定暂存刚切换后的第一次 KeyCmd 启动，`[km] ready` 可能比平时晚几秒出现；回归脚本默认的启动抓取窗口（5 s）没抓到，重跑一次抓到 11 s，18 项全过。
+- 启动时的 `esp_core_dump_flash: Incorrect size of core dump image` 是无害噪声（默认分区表里没有 coredump 分区）。
+- OTA 列表默认按下载量排序、约 470 条，小屏上建议用 `Refine Search → Order by latest`（或 `Text Search`）。
 
 ## 可选的自定义构建：自建 Launcher，单个 4 MB app 槽
 

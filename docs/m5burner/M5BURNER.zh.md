@@ -269,14 +269,15 @@ Cardputer 通过低功耗蓝牙连接插在被控主机 USB 口的 KeyMod，被�
       版本 `1.0.0`（2026-12-31），文件为 M5Burner OSS 上的合并镜像，sha256 与
       `dist/KeyCmd-v1.0.0-factory.bin` 一致（`3114422a…91130c`）；`install.format=merged`，
       `ao=65536`（0x10000）、`as=1,774,048`。M5Launcher 3.x 的 OTA 菜单即读这个目录，
-      设备上 OTA 搜 `KeyCmd` 即可无线安装（Launcher 会从合并镜像里提取 app）
+      设备上 OTA 搜 `KeyCmd` 即可无线安装（Launcher 会从合并镜像里提取 app）——2026-12-31 已在样机上实测，见下面的 Launcher OTA 条目
 - [x] 实机回归：M5Burner 桌面端 3.0.0（macOS）烧 `KeyCmd-v1.0.0-factory.bin` 到 `0x0`（2026-12-31 12:26），
       输出 `Hash of data verified.` / `Burn successfully`；重启后串口 `[boot] KeyCmd v1.0.0 (default build)`；
       回归 `tools/keycmd_regress.py --port /dev/cu.usbmodem21201 --tls-rounds 0`：16 通过 / 0 警告 / 2 失败
       （2 个失败都是 WiFi 项，原因是 `0x0` 整片烧写清了 NVS：`[wifi] config ssid=(none) configured=0`，属预期）；
       其余 framebuffer、microSD 17 宏、BLE KeyMod/bond/GATT、BLE-Eth probe、17 内置宏、plan、HID F20、心跳全部通过。
       重新配网（`~wifi save <ssid> <pass>`）后再跑一次：**18 通过 / 0 警告 / 0 失败**（`REGRESSION OK`），WiFi 两项已补绿
-- [ ] 待办：实机上走一次 Launcher → OTA → KeyCmd（需人手点）；LLM/STT/SSH 凭据在设备上重新填写
+- [x] 实机走一次 Launcher OTA（2026-12-31 15:00）：烧原厂 M5Launcher 3.1.0 到 `0x0..0x9000` + `0x10000..`（NVS 未动）；Launcher 控制台配网成功，Launcher WUI 返回 HTTP 200；OTA 菜单 → `[Refine Search]` → `Order by latest` → KeyCmd → `OTA Install`，日志 `HTTP install 1774048 bytes, stream` → `Restarting` → `[boot] KeyCmd v1.0.0 (default build)`，约 31 s；新槽 `keycmd` @ `0x170000`、大小 `0x1C0000`，内容与 `dist/keycmd-app.bin` 逐字节一致（`1c593036…1b6aed`）；WiFi、BLE 绑定和 `kmcomp` 设置全部保留；`keycmd_regress.py` 18 通过 / 0 失败（`REGRESSION OK`）。详见 `launcher/README.zh.md`「LauncherHub OTA 安装」
+- [ ] 剩余手工步骤：设备上还没有 LLM/STT/SSH 凭据（`[llm] … keylen=0 mode=mock`、`[ssh] … passlen=0`），需用设备键盘填写；如 M5Burner/LauncherHub 账号密码曾在团队外共享，请顺手改掉
 
 ## 9. 本次已核对的事实
 
@@ -322,7 +323,14 @@ Cardputer 通过低功耗蓝牙连接插在被控主机 USB 口的 KeyMod，被�
 - 12:39 恢复 WiFi：`~wifi save <ssid> <pass>` → `[wifi] saved ssid=<ssid> passlen=8 -> 1`，NVS 持久化，重连后
   `status=on <bench-ip> rssi=-30dBm`（gotip=1）。重跑 `tools/keycmd_regress.py --port /dev/cu.usbmodem21201
   --tls-rounds 0`：**18 passed / 0 warnings / 0 failed**（RESULT: REGRESSION OK），含 WiFi 两项（重启后自动加入、status=on）。
-- 待办：实机上走一次 Launcher → OTA → KeyCmd（需人手点）；LLM/STT/SSH 凭据需在设备上重新填写。
+- 15:00 Launcher OTA 实测：原厂 Launcher 3.1.0（保留 NVS，`Launcher 3.1.0`），控制台配网，菜单 OTA → `[Refine Search]` → `Order by latest` → KeyCmd → `OTA Install`：
+  `getInfo: GET ok status=200 bytes=635` → `HTTP install 1774048 bytes, stream` → `Writing table` → `Setting boot` → `BLE bonds: ?(5) -> keycmd` →
+  `App registry: save label=keycmd name=KeyCmd … source=KeyCmd.1.0.0.bin ok=1` → `Restarting` → `[boot] Turned on because … --> 12` →
+  `[boot] KeyCmd v1.0.0 (default build)`。分区 `keycmd` @ `0x170000` / `0x1C0000`，flash 内容 sha256 `1c593036…1b6aed` = `dist/keycmd-app.bin`。
+  启动：`[wifi] config … configured=1`、`[km] bonding done ok=1`（无需重配）、`[km] ready rssi=-63 mtu=247`、`[wifi] got_ip <bench-ip> rssi=-30`、`[webkbd] listening`。
+  回归 18 通过 / 0 警告 / 0 失败（`REGRESSION OK`）；OTA 后第一次跑是 16/2，只是 5 s 的启动抓取窗口在 `[km] ready` 之前结束。
+  完整日志见 `dist/README.md`「M5Launcher — LauncherHub OTA install (verified 2026-12-31)」。
+- 剩余：设备上还没有 LLM/STT/SSH 凭据（`llm keylen=0 mode=mock`、`ssh passlen=0`），需在设备上填写。
 - 复现脚本（临时）：`/tmp/pw/reg_submit.js`（注册 + 验证码）、`/tmp/pw/login.js`（登录）、`/tmp/pw/upload.js`（填表，`SUBMIT=1` 才提交）、`/tmp/pw/publish.js`（改公开）、`/tmp/pw/verify.js`（回读记录）。
 
 ## 11. M5Burner 桌面端烧录步骤（macOS，2026-12-31 实测）

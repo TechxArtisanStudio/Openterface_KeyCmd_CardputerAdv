@@ -661,10 +661,68 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   `ERR Stream read timeout` (first chunk lost); 3.0 s works reliably.
   Official 3.1.0 handled the 57.5 s upload without a watchdog reset (unlike
   the locally built Launcher, where patch 0002 is still needed).
-- Not exercised: Launcher WUI and SD-card install (no SD card inserted; mount
-  reported `Failed to mount SDCARD`), and app switching through the on-screen
-  menu (needs a physical power-on reset to reach the bootscreen).
+- Not exercised: SD-card install (no SD card inserted; mount reported
+  `Failed to mount SDCARD`), and app switching through the on-screen menu
+  (needs a physical power-on reset to reach the bootscreen). Launcher WUI was
+  exercised on 2026-12-31 (see next section).
 - Earlier custom 4 MB build details below remain valid as an optional variant.
+
+## M5Launcher — LauncherHub OTA install (verified 2026-12-31)
+
+- Flashed the same official 3.1.0 image (`sha256 5f3f74c8…ecb25a`) again as
+  `0x0..0x9000` + `0x10000..` (`Hash of data verified.`); NVS region
+  `0x9000..0xE000` backed up before (`sha256 4ff5ba1f…f9879`) and unchanged.
+  Console `version` → `Launcher 3.1.0`; `partitions` = default table
+  (`app0` 0x10000/0x150000, `coredump` 0x160000/0x10000, free
+  0x170000..0x800000), no KeyCmd slot — a clean Launcher.
+- WiFi from the Launcher console: `wifi connect <ssid> <pass>` →
+  `OK connected to <ssid>, ip=<bench-ip>`. Launcher WUI also started:
+  `Configuring Webserver ... Access: http://launcher.local IP <bench-ip>
+  Usr: admin Pwd: launcher`, `GET http://<bench-ip>/` → HTTP 200.
+- KeyCmd v1.0.0 installed entirely through the on-device OTA menu, driven by
+  the Launcher serial console (one persistent pyserial session, `dtr=False,
+  rts=False`, commands sent after `Type 'help' for Serial commands.` and
+  synchronized on log lines `getInfo: GET ok status=200 bytes=…`):
+  bootscreen `nav SelPress` → menu (no SD: first entry `OTA`) → `OTA`
+  (downloads list, 472 items) → `[Refine Search]` → `Order by latest` → KeyCmd
+  is index 3 → `SelPress` → detail `getInfo: GET ok status=200 bytes=635` →
+  `SelPress` → `OTA Install`.
+- Install log: `Display Red Stripe: Installing FW` /
+  `HTTP install 1774048 bytes, stream` → `Writing table` → `Setting boot` →
+  `BLE bonds: ?(5) -> keycmd` →
+  `App registry: save label=keycmd name=KeyCmd fat= spiffs= appNum=35787186 source=KeyCmd.1.0.0.bin ok=1`
+  → `Restarting` → `rst:0xc (RTC_SW_CPU_RST),boot:0x2b` →
+  `[boot] Turned on because (1= POWERON_RESET or 5==ESP_RST_DEEPSLEEP) --> 12`
+  → `[boot] KeyCmd v1.0.0 (default build)`; ~31 s from `OTA Install` to the
+  KeyCmd banner.
+- Partition table after install: `keycmd type=app subtype=0x10 offset=0x00170000
+  size=0x001C0000 (1792K)` (1,774,048 B aligned to 64 KB; layout identical to
+  the serial install, one block smaller than the old 0x1D0000 slot).
+- Flash at `0x170000` (1,774,048 B) sha256 `1c593036…1b6aed` = byte-identical
+  to `dist/keycmd-app.bin` (`SLOT_MATCH=YES`).
+- Post-OTA KeyCmd boot: `[wifi] config ssid=<ssid> passlen=8 configured=1`,
+  `[ssh] prefs load host=<bench-ip> port=22 user=root passlen=0 os=linux
+  touched=0`, `[sshprof] load n=1 active=0`, `[llm] config url=mock
+  model=mock-model keylen=0 mode=mock`, `[macro] sd mount ok`, `[macro]
+  selftest ok … files=17 sd=1`, `[km] bonding done ok=1`, `[km] ready
+  rssi=-63 mtu=247 noRsp=1`, `[wifi] got_ip <bench-ip> rssi=-30`,
+  `[webkbd] listening http://<bench-ip>/w/…`. NVS, BLE bond and WiFi all
+  survived the Launcher install without re-pairing or re-entering WiFi.
+- `tools/keycmd_regress.py --port /dev/cu.usbmodem21201 --tls-rounds 0`:
+  **18 passed / 0 warnings / 0 failed** (`REGRESSION OK`). The very first run
+  after the OTA was 16/2 because the 5 s boot capture ended before `[km] ready`
+  (BLE came up a few seconds later right after the bond-stash swap); a re-run
+  captured 11 s and passed all 18.
+- Launcher-side quirks seen: `wifi connect` in the first second after the menu
+  appears can return `ERR wrong password` (retry connects); the console prints
+  `saveConfigs: failed to open config.conf for writing` / `write failed
+  (written=0)` but `Settings stored in NVS successfully` and the config is
+  really persisted; `esp_core_dump_flash: Incorrect size of core dump image` on
+  boot is benign.
+- Still not exercised: SD-card install; launching apps from the Launcher app
+  menu by hand (covered functionally by the Launcher booting `keycmd` right
+  after OTA; the deep-sleep → bootscreen → Launcher menu handoff was verified
+  2026-12-30).
 
 ## M5Launcher ecosystem fit — slim images fit the stock slot (2026-12-30)
 

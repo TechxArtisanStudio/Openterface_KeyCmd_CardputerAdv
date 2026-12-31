@@ -32,7 +32,8 @@ Or install over the air: KeyCmd v1.0.0 is in the Launcher online catalog
 (OTA menu → search `KeyCmd`), pulled from LauncherHub (fid
 `2138449841549950978`). LauncherHub lists the merged M5Burner image with the
 app at offset `0x10000` (1,774,048 B), and Launcher extracts the app from it —
-no cable or SD card needed.
+no cable or SD card needed. Verified on the bench device 2026-12-31 (see
+"LauncherHub OTA" below).
 
 Observed results:
 
@@ -61,6 +62,57 @@ Notes:
 - Old data from a previous custom layout may remain in the new free region
   (e.g. the old `0x420000` slot); the Launcher ignores unpartitioned bytes and
   new slots overwrite them.
+
+## LauncherHub OTA install (verified on hardware 2026-12-31)
+
+Fresh official M5Launcher 3.1.0 (`Launcher-m5stack-cardputer.bin`, 1,386,928 B,
+sha256 `5f3f74c8…ecb25a`) flashed to `0x0..0x9000` + `0x10000..` (the NVS
+region `0x9000..0xE000` was left untouched); the device is then a clean Launcher
+with no installed app. KeyCmd v1.0.0 was installed purely through the on-device
+OTA menu, driven over the Launcher serial console (`nav` + synchronized log
+parsing, no cable flashing of KeyCmd):
+
+1. Bootscreen → `SelPress` → menu (no SD card, first entry is `OTA`).
+2. `OTA` → list from LauncherHub (`order_by=downloads`, 472 items; KeyCmd is
+   deep in that list) → `[Refine Search]` → `Order by latest` → KeyCmd is item
+   index 3 → `SelPress`.
+3. Detail fetch `getInfo: GET ok status=200 bytes=635` → `SelPress` →
+   `OTA Install`.
+4. Install log: `Display Red Stripe: Installing FW` →
+   `HTTP install 1774048 bytes, stream` → `Writing table` → `Setting boot` →
+   `BLE bonds: ?(5) -> keycmd` →
+   `App registry: save label=keycmd name=KeyCmd fat= spiffs= appNum=35787186 source=KeyCmd.1.0.0.bin ok=1`
+   → `Restarting` → `rst:0xc (RTC_SW_CPU_RST),boot:0x2b` →
+   `[boot] Turned on because (1= POWERON_RESET or 5==ESP_RST_DEEPSLEEP) --> 12`
+   → `[boot] KeyCmd v1.0.0 (default build)`. About 31 s from `OTA Install` to
+   the KeyCmd banner.
+
+Observed results:
+
+| Item | Result |
+| --- | --- |
+| Launcher | `Launcher 3.1.0` (official release), default table `app0` 0x10000/0x150000, `coredump` 0x160000/0x10000, free 0x170000..0x800000 |
+| WiFi from the Launcher console | `wifi connect <ssid> <pass>` → `OK connected to <ssid>, ip=<bench-ip>`; Launcher WUI started and `GET http://<bench-ip>/` returned HTTP 200 (`Usr: admin Pwd: launcher`) |
+| Slot created by OTA | `keycmd` `app` @ `0x170000`, size `0x1C0000` (1792 KB) — 64 KB-aligned from 1,774,048 B, same layout as the serial install but one block smaller than the old `0x1D0000` |
+| Slot content | sha256 `1c593036…1b6aed` = `dist/keycmd-app.bin` (byte-identical) |
+| NVS after OTA | untouched: `[wifi] config ssid=<ssid> passlen=8 configured=1`, `[ssh] prefs load …`, `[llm] config …`, `[macro] selftest ok … files=17 sd=1` |
+| BLE bond | preserved through the Launcher stash swap: `[km] bonding done ok=1`, `[km] ready rssi=-63 mtu=247 noRsp=1` (no re-pair) |
+| WiFi after boot | `[wifi] got_ip <bench-ip> rssi=-30`, `[webkbd] listening http://<bench-ip>/w/…` |
+| Regression | `tools/keycmd_regress.py --port /dev/cu.usbmodem21201 --tls-rounds 0`: 18 passed / 0 warnings / 0 failed (`REGRESSION OK`) |
+
+Quirks seen while driving the Launcher:
+- `wifi connect` issued in the first second after the menu appears can answer
+  `ERR wrong password`; retrying the same command connects.
+- The Launcher console prints `saveConfigs: failed to open config.conf for
+  writing` / `write failed (written=0)` after `wifi …`; WiFi settings still land
+  in NVS (`OK connected`, and the config survives a reboot).
+- The first KeyCmd boot right after the OTA bond-stash swap can list `[km]
+  ready` a few seconds later than usual; the regression script's default boot
+  capture (5 s) missed it, a second run captured 11 s and passed all 18 items.
+- `esp_core_dump_flash: Incorrect size of core dump image` on boot is benign
+  (no coredump partition in the default table).
+- The OTA list is sorted by downloads by default and holds ~470 entries, so
+  use `Refine Search → Order by latest` (or `Text Search`) on a small screen.
 
 ## Optional custom build: self-built Launcher with a single 4 MB app slot
 
