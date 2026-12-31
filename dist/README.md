@@ -1771,4 +1771,7 @@ simulates "no KeyMod" for the no-link menu and web-keyboard tests), `~<key>`).
   app's legacy catalog does not list new WebBurner firmwares (KeyCmd was added
   through its local `packages/firmware` cache), its self-updated esptool had to
   be restored to the bundled 4.7-dev Python package, and the burn args needed
-  `--before usb_reset --no-stub` over native USB-Serial/JTAG.
+  `--before usb_reset --no-stub` over native USB-Serial/JTAG. Re-entered the
+  WiFi credentials afterwards (`~wifi save <ssid> <pass>`, persisted in NVS,
+  joined as `<bench-ip>` rssi -30 dBm) and re-ran the regression:
+  **18 passed / 0 warnings / 0 failed** (`REGRESSION OK`).
