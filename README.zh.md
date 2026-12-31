@@ -30,7 +30,7 @@
 
 配合 Launcher 请用 `dist/keycmd-app.bin`（USB-host 变体用 `keycmd-extkbd-app.bin`），不要把合并的 factory 镜像交给 Launcher。两个 app 镜像都是 v1.0.0，都能装进原厂 `keycmd` 槽；详见 [`dist/README.md`](dist/README.md)。KeyCmd 也已进入 Launcher 在线目录（OTA 菜单搜 `KeyCmd`），已经装了 M5Launcher 的设备可以直接无线安装。
 
-网页版和 M5Burner 3.0.0 桌面端都已实机验证过 `0x0` 烧录（桌面端旧版目录还没收录 KeyCmd，请用网页版）。`0x0` 整片写入会清空 NVS：烧完后 WiFi、LLM/STT、SSH 凭据需要重新填写。
+网页版和 M5Burner 3.0.0 桌面端都已实机验证过 `0x0` 烧录（桌面端旧版目录还没收录 KeyCmd，请用网页版）。`0x0` 整片写入会清空 NVS：烧完后 WiFi、LLM/STT、SSH 凭据需要重新填写——可以在设备上填，也可以不用键盘、走 USB 串口控制台写入（手册 §10.3、§9.2、§12）。
 
 ## 构建
 

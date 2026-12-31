@@ -48,7 +48,8 @@ device already running M5Launcher can install it without a cable.
 Both the browser flash and the M5Burner 3.0.0 desktop app were verified on
 hardware at `0x0` (the desktop app's legacy catalog does not list KeyCmd yet,
 so use the browser). A `0x0` write clears NVS: WiFi, LLM/STT and SSH
-credentials must be re-entered afterwards.
+credentials must be re-entered afterwards — on the device, or without the
+keyboard over the USB serial console (manual §10.3, §9.2, §12).
 
 ## Build
 

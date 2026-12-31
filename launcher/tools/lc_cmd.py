@@ -20,8 +20,11 @@ def main():
     args = ap.parse_args()
 
     s = serial.Serial(args.port, args.baud, timeout=0.05)
-    s.dtr = False
+    # RTS first, then DTR: DTR=0 while RTS is still 1 is a chip-reset pulse on
+    # the ESP32-S3 USB-Serial/JTAG port (rst:0x15 USB_UART_CHIP_RESET), which
+    # would reboot the device out of the Launcher console.
     s.rts = False
+    s.dtr = False
     t0 = time.time()
     buf = b""
     while time.time() - t0 < 0.6:

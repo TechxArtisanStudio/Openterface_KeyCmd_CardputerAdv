@@ -330,6 +330,11 @@ Cardputer 通过低功耗蓝牙连接插在被控主机 USB 口的 KeyMod，被�
   启动：`[wifi] config … configured=1`、`[km] bonding done ok=1`（无需重配）、`[km] ready rssi=-63 mtu=247`、`[wifi] got_ip <bench-ip> rssi=-30`、`[webkbd] listening`。
   回归 18 通过 / 0 警告 / 0 失败（`REGRESSION OK`）；OTA 后第一次跑是 16/2，只是 5 s 的启动抓取窗口在 `[km] ready` 之前结束。
   完整日志见 `dist/README.md`「M5Launcher — LauncherHub OTA install (verified 2026-12-31)」。
+- 16:40–17:20 改完文档后的复验（同一天）：
+  - 在已经有 `keycmd` @0x170000 的设备上再走一次 OTA → Launcher 新建第二个槽 `keycm1`（`ota_1`）@0x330000 / 0x1C0000，并把启动标志和绑定暂存切过去（`BLE bonds: keycmd(5) -> keycm1`）；旧 `keycmd` 未动；两个槽回读 sha256 均为 `1c593036…1b6aed` = `dist/keycmd-app.bin`。
+  - 串口 `lc_upload.py --mode overwrite` 写回 `keycmd`（`READY 1774048`，55.4 s，`BLE bonds: keycm1(5) -> keycmd`，`OK flashed, rebooting`）；`partition delete keycm1` 删掉重复槽 → 分区表恢复 `keycmd` 0x170000/0x1C0000 + `<free>` 0x330000/0x4D0000（4928 KB）。
+  - 两次操作 NVS 都保留：控制台 `U` → `keylen=39 … sttkeylen=51`，`~sshprof` → `n=0 active=-1 max=8`；启动日志 `[wifi] config configured=1`、`[km] bonding done ok=1`、`[km] ready rssi=-63 mtu=247`、`[wifi] got_ip`、`[webkbd] listening`。OTA 后、串口刷写后、清理槽后回归都是 `18 passed / 0 warnings / 0 failed`。
+  - `lc_upload.py` 修复：打开端口先 `rts=False` 再 `dtr=False`（RTS=1 时写 DTR=0 是芯片复位 `rst:0x15`，会跳过启动画面）；`nav SelPress` 一次只发一个、重复到出现 `Type 'help' for Serial commands.` 为止（启动画面期间 Launcher 每 ~10 ms 清一次 SelPress 标志；间隔 500 ms 连发 5 次单按全部丢失，通过的那次按了 4 次）。Launcher 的 `bootTimer` 临时调到 200、测完恢复默认 4，`settings get` 确认 `"bootTimer":4`。
 - 剩余：设备上还没有 LLM/STT/SSH 凭据（`llm keylen=0 mode=mock`、`ssh passlen=0`），需在设备上填写。
 - 复现脚本（临时）：`/tmp/pw/reg_submit.js`（注册 + 验证码）、`/tmp/pw/login.js`（登录）、`/tmp/pw/upload.js`（填表，`SUBMIT=1` 才提交）、`/tmp/pw/publish.js`（改公开）、`/tmp/pw/verify.js`（回读记录）。
 

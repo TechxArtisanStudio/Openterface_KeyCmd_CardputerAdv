@@ -42,7 +42,7 @@ frame makes the screen flicker continuously.
   serial upload; slot address is chosen by the Launcher, `0x170000` under
   official 3.1.0). It fits the stock `keycmd` slot (`0x1D0000` = 1,900,544 B)
   with 126,496 B to spare, so it upgrades in place on the old slot too; a
-  fresh install gets an aligned `0x1B0000` slot. Not tracked in git.
+  fresh install gets an aligned `0x1C0000` slot. Not tracked in git.
 - `keycmd-extkbd.bin` / `keycmd-extkbd-app.bin` — the same two images built
   from the `m5stack-cardputer-extkbd` env (External USB keyboard / USB Host
   mode, `-DKEYCMD_EXT_KBD=1`): factory image 1,906,768 B, sha256
@@ -52,7 +52,7 @@ frame makes the screen flicker continuously.
   (static RAM 130,828 B / 39.9%, flash image 1,836,231 B / 21.9%). Same
   install rules: factory at `0x0` or app-only into a Launcher slot — it now
   fits the stock 1,900,544 B `keycmd` slot with 59,312 B to spare (fresh
-  install aligns to `0x1C0000`). The bench Cardputer's `keycmd` slot is
+  install aligns to `0x1D0000`). The bench Cardputer's `keycmd` slot is
   2 MiB (`0x170000..0x370000`, see "External USB keyboard" below) and this
   image is flashed at `0x170000`.
 - `KeyCmd-v1.0.0-factory.bin` — the v1.0.0 merged factory image under the
@@ -107,7 +107,7 @@ The official Launcher creates `keycmd` (`app/ota_0`) at `0x170000`; the old
 `0x340000..0x800000` = 4.75 MB free for other apps. The current slim images
 fit that same 1,900,544 B slot (default 1,774,048 B, extkbd 1,841,232 B), so
 `--mode overwrite` keeps `0x1D0000`; a fresh install of the slim images gets
-`0x1B0000` (default) / `0x1C0000` (extkbd) with even more free space. On
+`0x1C0000` (default) / `0x1D0000` (extkbd) with even more free space. On
 Launcher 3.1.0 `--mode overwrite` also grows the slot automatically if a
 future image ever gets bigger. `lc_upload.py` pauses 3 s after `READY` before
 streaming: on official 3.1.0 a first chunk sent immediately (or after 1.5 s)
@@ -634,6 +634,11 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
 
 ## M5Launcher — official 3.1.0 install (verified 2026-12-29)
 
+> Note: this section measured the 2026-12-29 image (1,860,368 B, slot
+> `0x1D0000`). The v1.0.0 images are smaller (default 1,774,048 B → fresh slot
+> `0x1C0000`; extkbd 1,841,232 B → fresh slot `0x1D0000`); the 2026-12-31 OTA
+> section below has the current numbers.
+
 - Flashed official `Launcher-m5stack-cardputer.bin` (release 3.1.0, 1,386,928 B,
   sha256 `5f3f74c8…ecb25a`) as `0x0..0x9000` + `0x10000..` so the NVS region
   (`0x9000..0xE000`) stayed untouched. Serial: `Launcher 3.1.0`; default table
@@ -723,6 +728,55 @@ battery, and a per-tab status label (on the SSH terminal view: `SSH:tunnel…`,
   menu by hand (covered functionally by the Launcher booting `keycmd` right
   after OTA; the deep-sleep → bootscreen → Launcher menu handoff was verified
   2026-12-30).
+- Re-run on 2026-12-31 later the same day (device now already running KeyCmd
+  v1.0.0 from `keycmd` @0x170000): the OTA install created a **second** slot
+  `keycm1` (`app/ota_1`) @0x330000, size 0x1C0000 — `Setting boot`,
+  `BLE bonds: keycmd(5) -> keycm1`, `App registry: save label=keycm1
+  name=KeyCmd fat= spiffs= appNum=35787186 source=KeyCmd.1.0.0.bin ok=1`,
+  `Restarting`; the old `keycmd` slot was left untouched. Flash readback of
+  both slots = `dist/keycmd-app.bin` (sha256 `1c593036…1b6aed`). So the
+  menu-driven OTA flow does not update an existing `keycmd` slot in place.
+  One extra `nav SelPress` was needed after the manifest (`getInfo … bytes=635`)
+  to actually start the install (`Display Red Stripe: Installing FW` /
+  `HTTP install 1774048 bytes, stream`, ~10 s of log lines to reboot).
+- Serial `--mode overwrite` afterwards (`lc_upload.py`, 1,774,048 B, `READY
+  1774048`, 55.4 s at default 40 ms pace): wrote into `keycmd`, `BLE bonds:
+  keycm1(5) -> keycmd`, `App registry: save label=keycmd name=KeyCmd …
+  appNum=7be8cf15 source=KeyCmd ok=1`, `OK flashed, rebooting`; `keycmd`
+  readback sha256 = dist; boot log: `[boot] KeyCmd v1.0.0 (default build)`,
+  `[llm] config … keylen=39 … sttkeylen=51`, `[wifi] config ssid=<ssid>
+  passlen=8 configured=1`, `[ssh] prefs load … passlen=0`,
+  `[sshprof] load n=0 active=-1`, `[km] bonding done ok=1`, `[km] ready
+  rssi=-63 mtu=247 noRsp=1`, `[wifi] got_ip …`, `[webkbd] listening …`;
+  console `U` → `keylen=39 … sttkeylen=51`, `~sshprof` → `n=0 active=-1
+  max=8`; regression 18/18.
+- Extra slot removed with Launcher console `partition delete keycm1` (`OK
+  partition deleted`; app list then shows only `keycmd`): table back to
+  `keycmd` 0x170000/0x1C0000 + `<free>` 0x330000/0x4D0000 (4928 KB); KeyCmd
+  rebooted (`[boot] KeyCmd v1.0.0 (default build)`) and regression 18/18
+  again.
+- Uploader flakiness — root cause in the Launcher source: while the bootscreen
+  is up `LongPress` is true, so `taskInputHandler()` calls `resetGlobals()`
+  every ~10 ms and wipes the `SelPress` that `nav SelPress` sets; the
+  bootscreen loop sees the flag only if its `check(SelPress)` polls inside
+  that short window. Bench: 5 single presses 500 ms apart all lost, bootscreen
+  kept printing and the 5 s auto-boot rebooted into KeyCmd ~20 KB into the
+  upload (the partial write had touched `keycmd`, which was not the boot slot
+  at that moment). Fixed in `lc_upload.py`: one press at a time, wait for its
+  `OK nav SelPress` echo and up to 250 ms for the `Type 'help' for Serial
+  commands.` banner, then repeat (4 presses in the passing run). Workaround
+  used before the fix: raise `bootTimer` with `settings set <json>` from
+  `settings get` (only `"bootTimer"`: 4 → 200, bootscreen holds ≈201 s) and
+  send `flash overwrite KeyCmd 1774048` straight from the bootscreen
+  (`READY 1774048`, 55.7 s, `OK flashed, rebooting`); `settings set` with the
+  saved JSON restored `"bootTimer":4` afterwards (`OK settings loaded`,
+  verified with `settings get`).
+- Port open order matters: pyserial asserts DTR and RTS on open; writing
+  `dtr=False` while RTS is still `True` is a chip-reset pulse on the
+  ESP32-S3 USB-Serial/JTAG port (`rst:0x15 USB_UART_CHIP_RESET`) that boots
+  the selected app and skips the bootscreen. `lc_upload.py` / `lc_cmd.py` now
+  write `rts=False` first, then `dtr=False`; the KeyCmd console probes use
+  the same order.
 
 ## M5Launcher ecosystem fit — slim images fit the stock slot (2026-12-30)
 
@@ -754,7 +808,7 @@ including the old 0x1D0000 (1,900,544 B) `keycmd` slot created for the
   -82,064 B; `-fno-stack-protector` made no difference). RAM also dropped
   256 B (98,844 / 130,828 B). Final app images: **default 1,774,048 B**
   (fits the stock slot with 126,496 B spare; fresh-install aligned size
-  0x1B0000), **extkbd 1,841,232 B** (59,312 B spare; aligned 0x1C0000).
+  0x1C0000), **extkbd 1,841,232 B** (59,312 B spare; aligned 0x1D0000).
   KeyCmd's own diagnostics use `Serial.printf` and are unchanged; the sketch
   does not throw/catch and compiled cleanly without exceptions.
 - Verified on the bench Cardputer 2026-12-30 (slot already 2 MiB from the
@@ -1103,14 +1157,19 @@ at `0x170000`):
 - Launcher `partitions` while in the bootscreen/menu: `keycmd type=app
   subtype=ota_0 offset=0x170000 size=0x200000 (2Mb) <-- BOOT`, `<free>
   offset=0x370000 size=0x490000 (4672Kb)`.
-- Entering the Launcher menu over serial: `nav SelPress` is level-triggered
-  and the Launcher input task clears the flag every ~75 ms, so a single
-  `nav SelPress` (or a 30–50 ms burst) is lost and the 5 s timeout auto-boots
-  KeyCmd. Repeating `nav SelPress` every 150 ms from ~100 ms after the first
-  banner stays in the menu (`Type 'help' for Serial commands.`,
-  `Backing: Folder    = /`, `PreFolder = /`, `SDCARD mounted successfully`)
-  and does not auto-boot at the 5 s mark. (Physical Enter/G0 goes through the
-  same `SelPress` flag via `check(SelPress)`; not finger-pressed in this run.)
+- Entering the Launcher menu over serial: `nav SelPress` only sets the
+  `SelPress` flag. While the bootscreen is up `LongPress` is true, so
+  `taskInputHandler()` runs `resetGlobals()` every ~10 ms and wipes the flag
+  unless the bootscreen loop's `check(SelPress)` polls inside that window
+  (corrected 2026-12-31 from the Launcher source; an earlier note here said
+  "clears every ~75 ms"). A single press can therefore be lost, and the 5 s
+  timeout then auto-boots KeyCmd. Robust pattern: one press at a time, wait
+  for its `OK nav SelPress` echo and up to 250 ms for `Type 'help' for Serial
+  commands.`, then repeat (implemented in `lc_upload.py`; 4 presses needed on
+  the bench). Once the menu is open it stays (`Backing: Folder    = /`,
+  `PreFolder = /`, `SDCARD mounted successfully`) and does not auto-boot at
+  the 5 s mark. (Physical Enter/G0 goes through the same `SelPress` flag via
+  `check(SelPress)`; not finger-pressed in this run.)
 - UI path: `~fn+tab` `~3` `~z` → confirm overlay screenshot; `~esc` cancels
   back to the Info page (3-line footer visible); `~z` `~enter` → device
   sleeps, port re-enumerates, boot banners for Launcher then KeyCmd, back to
@@ -1132,7 +1191,7 @@ disconnect+rescan · `e` ECM IP + link · `n` NET_PING x2 · `t` open tunnel
 from UI state · `o` offline terminal · `y` offline echo/backspace self-test ·
 `j` SSH state · `H <host> <port> <user> [pass]` set SSH target prefs · `=` type
 one line into the live SSH session · `S` dump SD status + macro list · `D` remount SD card ·
-`L` reload SD macros (Macro tab) · `P` dump SSH form prefs · `V` write test
+`L <url> <model> <key>` write LLM config to NVS (bench; whole line at once) · `P` dump SSH form prefs · `V` write test
 prefs to NVS · `Q` reset prefs to defaults · `k` terminal colour test (SGR
 attr dump) · `l` scrollback self-test (40 lines + scroll/snap) · `M` toggle
 Opt mode (same as `Fn+Opt`; `j` reports `optmode=scroll|remote`) ·

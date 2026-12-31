@@ -17,7 +17,7 @@
 .venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode overwrite
 ```
 
-Launcher 的 WUI 或 SD 卡安装也用同一个 `keycmd-app.bin`（这里没实测：没插 SD 卡，WebUI 也没测）。
+Launcher 的 WUI 或 SD 卡安装也用同一个 `keycmd-app.bin`（WUI 页面已在 2026-12-31 实机打开过：HTTP 200，登录 `admin` / `launcher`；通过它浏览器上传和 SD 卡安装未实测——没插 SD 卡）。
 
 也可以在线安装：KeyCmd v1.0.0 已进入 Launcher 在线目录（OTA 菜单搜 `KeyCmd`），数据来自 LauncherHub（fid `2138449841549950978`）。LauncherHub 存的是合并的 M5Burner 镜像，标注 app 偏移 `0x10000`、大小 1,774,048 B，Launcher 会自行从中提取 app——不需要线缆或 SD 卡。2026-12-31 已在样机上实测（见下面「LauncherHub OTA」一节）。
 
@@ -27,8 +27,8 @@ Launcher 的 WUI 或 SD 卡安装也用同一个 `keycmd-app.bin`（这里没实
 | --- | --- |
 | Launcher 版本 | `Launcher 3.1.0` |
 | 默认布局 | `app0` 0x10000/0x150000，`coredump` 0x160000/0x10000，空闲 0x170000..0x800000（6720 KB） |
-| 安装后 | `keycmd` `app/ota_0` @ `0x170000`，大小 `0x1D0000`（1856 KB），标记 `<-- BOOT`；空闲 `0x340000..0x800000` = 4864 KB（4.75 MB） |
-| 槽内容 | 与 `dist/keycmd-app.bin` 逐字节一致（`dffe3ee8…495b43b`） |
+| 安装后 | `keycmd` `app/ota_0` @ `0x170000`，标记 `<-- BOOT`。2026-12-29 用当时的 1,860,368 B 镜像测得大小 `0x1D0000`（1856 KB，空闲 `0x340000..0x800000` = 4864 KB）；v1.0.0 默认版 1,774,048 B 全新安装的槽是 `0x1C0000`（1792 KB，空闲 `0x330000..0x800000` = 4928 KB），见下表 |
+| 槽内容 | 与 `dist/keycmd-app.bin` 逐字节一致（v1.0.0：`1c593036…1b6aed`；2026-12-29 旧镜像为 `dffe3ee8…495b43b`） |
 | otadata | 指向 `ota_0`，表项与之前自定义布局状态相同 |
 | NVS | 所有 `kmcomp` 项完好（WiFi SSID/密码、LLM/STT URL+Key、SSH 主机）；Launcher 新增了 `l_apps/keycmd*`、`l_bonds/owner=keycmd`、`launcher/last_app=KeyCmd` |
 | KeyCmd 启动 | `[km] ready rssi=-58 mtu=247`，`bonding done ok=1`（无需重新配对），WiFi `got_ip <bench-ip> rssi=-32`，堆约 88 KB，`frames` 递增且 `txerr=0` |
@@ -70,6 +70,19 @@ Launcher 的 WUI 或 SD 卡安装也用同一个 `keycmd-app.bin`（这里没实
 - OTA 完成、绑定暂存刚切换后的第一次 KeyCmd 启动，`[km] ready` 可能比平时晚几秒出现；回归脚本默认的启动抓取窗口（5 s）没抓到，重跑一次抓到 11 s，18 项全过。
 - 启动时的 `esp_core_dump_flash: Incorrect size of core dump image` 是无害噪声（默认分区表里没有 coredump 分区）。
 - OTA 列表默认按下载量排序、约 470 条，小屏上建议用 `Refine Search → Order by latest`（或 `Text Search`）。
+
+### 设备上已装 KeyCmd 时再走一次 OTA（2026-12-31 当天晚些时候）
+
+上面的记录是在干净的 Launcher 上测的。在已经有 `keycmd` @`0x170000`（之前用串口上传装的）的设备上再走一次同样的 OTA 安装，**不会**原位更新这个槽：LauncherHub 的 `KeyCmd.1.0.0.bin` 走的是菜单 OTA 流程，会申请下一个可用的 app 标签，于是 Launcher 又建了一个**新槽**，并把启动标志和 BLE 绑定暂存切了过去：
+
+- 分区表：`keycmd` 0x170000/0x1C0000（原样未动，`ota_0`）之外多了 `keycm1` 0x330000/0x1C0000（`ota_1`）；
+- `Setting boot` → `BLE bonds: keycmd(5) -> keycm1` → `App registry: save label=keycm1 name=KeyCmd fat= spiffs= appNum=35787186 source=KeyCmd.1.0.0.bin ok=1` → `Restarting`，KeyCmd 从 `keycm1` 启动；
+- 两个槽的内容都和 `dist/keycmd-app.bin` 逐字节一致（分别在 0x170000 和 0x330000 回读，sha256 都是 `1c593036…1b6aed`）；
+- 之后用 `lc_upload.py --mode overwrite --name KeyCmd` 又写回了原有的 `keycmd` 槽（`BLE bonds: keycm1(5) -> keycmd`、`App registry: save label=keycmd … ok=1`、`OK flashed, rebooting`）；随后在 Launcher 控制台用 `partition delete keycm1` 删掉多余的槽（`OK partition deleted`，应用列表只剩 `keycmd`），分区表回到干净的 `keycmd` 0x170000/0x1C0000 + `<free>` 0x330000/0x4D0000（4928 KB）。
+
+也就是说，在已经跑着 KeyCmd 的设备上走菜单 OTA 安装会产生一个重复槽（`keycm1`），并把启动标志和绑定暂存切到它上面，旧槽不会自动删除。想原位更新 `keycmd` 请用串口 `--mode overwrite`，或者装完后到 Launcher 的应用菜单 / 用 `partition delete <label>` 把多余的槽删掉。
+
+在这次第二次 OTA 中，用同一套控制台脚本还要在拿到安装清单（`getInfo … bytes=635`）之后**再补发一次 `nav SelPress`** 安装才真正开始（`Display Red Stripe: Installing FW` / `HTTP install 1774048 bytes, stream`）。
 
 ## 可选的自定义构建：自建 Launcher，单个 4 MB app 槽
 
@@ -163,7 +176,7 @@ launcher/tools/lc_upload.py cardputer-keymod/.pio/build/m5stack-cardputer/firmwa
 launcher/tools/lc_upload.py .../firmware.bin --name KeyCmd --mode overwrite
 ```
 
-上传工具等待启动画面，发 `nav SelPress`，执行 `flash firmware KeyCmd <size>`，按 2048 字节分块发送并等待每个 `ACK n/<size>`，最后抓取重启后 KeyCmd 的启动日志。
+上传工具先把 RTS 拉低再拉低 DTR 打开端口，等启动画面出现后用 `nav SelPress` 进菜单（一次只发一个按键，重复到出现 `Type 'help' for Serial commands.` 横幅为止，原因见文末说明），执行 `flash firmware KeyCmd <size>`，按 2048 字节分块发送并等待每个 `ACK n/<size>`，最后抓取重启后 KeyCmd 的启动日志。原厂 3.1.0 + v1.0.0 镜像实测（1,774,048 B，`READY 1774048`，`--mode overwrite` 覆盖已有 `keycmd` 槽）：按了 4 次 `nav SelPress` 菜单才打开，默认 40 ms 间隔传输 55.4 s，`BLE bonds: keycm1(5) -> keycmd`、`App registry: save label=keycmd name=KeyCmd … appNum=7be8cf15 source=KeyCmd ok=1`、`OK flashed, rebooting`；随后启动日志为 `[boot] KeyCmd v1.0.0 (default build)`、NVS 完好，`keycmd` @0x170000 回读与 `dist/keycmd-app.bin` 逐字节一致（sha256 `1c593036…1b6aed`）。
 
 Launcher 收到 `flash firmware` 时做的事（在设备上观察到的）：
 
@@ -210,7 +223,9 @@ Launcher 收到 `flash firmware` 时做的事（在设备上观察到的）：
 
 说明：
 
-* 打开端口时 DTR/RTS **不要**拉高（`dtr=False, rts=False`，Launcher 下 `dtr=True, rts=False` 也能用）；拉高会把 ESP32-S3 经 USB-Serial/JTAG 复位进选中的应用。
+* 打开端口时先把 RTS 清掉、再清 DTR（`ser.rts = False; ser.dtr = False`）。pyserial 打开端口时会把 DTR、RTS 都置为有效；在 RTS 还是 `True` 的时候写 `dtr = False`，对 ESP32-S3 USB-Serial/JTAG 口就是一次芯片复位脉冲（`rst:0x15 USB_UART_CHIP_RESET`），芯片直接重启进选中的应用、跳过启动画面。Launcher 下 `dtr=True, rts=False` 也能用。
+* 启动画面上 `nav SelPress` 是一场竞态：启动画面显示期间 `LongPress` 为 true，Launcher 的输入任务每 ~10 ms 就调用一次 `resetGlobals()`，把 `nav` 设置的 `SelPress` 标志清掉；只有启动画面循环的 `check(SelPress)` 恰好在那段很短的时间窗口里轮询到才会生效。原厂 3.1.0 实测：间隔 500 ms 连发 5 次单按全部丢失，启动画面继续打印，5 秒自动启动在传输到约 20 KB 时重启进 KeyCmd。主机端稳妥的做法是：一次只发一个按键，等它回显 `OK nav SelPress`，再等最多 250 ms 看是否出现 `Type 'help' for Serial commands.` 横幅，没出现才发下一次（`lc_upload.py` 就是这么做的；样机上按了 4 次）。菜单可能已经打开之后不要再发按键——菜单里多出来的 `SelPress` 会选中当前高亮项（`OTA`、`SD` 等）。
+* 直接从启动画面发 `flash overwrite KeyCmd 1774048` 也可以（控制台任务在启动画面期间照常处理 flash 命令）。但自动启动计时器仍在跑，所以那次样机测试先用 `settings set <json>` 临时把 `bootTimer` 调大（JSON 取自 `settings get`，只把 `"bootTimer"` 改成 200 → 启动画面停留约 201 s），测完再恢复默认值 `4`（约 5 秒启动画面）（两次都回 `OK settings loaded`，`settings get` 确认 `"bootTimer":4`）。
 * 软件复位（Launcher `reboot`、`ESP.restart`）直接启动选中的应用（`keycmd`）——启动画面只在开机或深睡复位时出现。重新插拔 USB 回到 Launcher。
 * 在 Cardputer-Adv 的原生 USB-Serial/JTAG 口上，深睡会让 USB 设备消失；端口重新枚举时主机可能会复位芯片。
 

@@ -26,7 +26,9 @@ Verified procedure on the Cardputer-Adv (8 MB):
 ```
 
 The Launcher's WUI or SD-card install works with the same `keycmd-app.bin`
-(not exercised here: no SD card inserted; WebUI not tested).
+(the WUI page was reached on hardware 2026-12-31: HTTP 200, login `admin` /
+`launcher`; a browser upload through it and SD-card install were not
+exercised — no SD card inserted).
 
 Or install over the air: KeyCmd v1.0.0 is in the Launcher online catalog
 (OTA menu → search `KeyCmd`), pulled from LauncherHub (fid
@@ -41,8 +43,8 @@ Observed results:
 | --- | --- |
 | Launcher version | `Launcher 3.1.0` |
 | Default layout | `app0` 0x10000/0x150000, `coredump` 0x160000/0x10000, free 0x170000..0x800000 (6720 KB) |
-| After install | `keycmd` `app/ota_0` @ `0x170000`, size `0x1D0000` (1856 KB), marked `<-- BOOT`; free `0x340000..0x800000` = 4864 KB (4.75 MB) |
-| Slot content | byte-identical to `dist/keycmd-app.bin` (`dffe3ee8…495b43b`) |
+| After install | `keycmd` `app/ota_0` @ `0x170000`, marked `<-- BOOT`. Measured 2026-12-29 with the then-current 1,860,368 B image: size `0x1D0000` (1856 KB), free `0x340000..0x800000` = 4864 KB; a fresh install of the v1.0.0 1,774,048 B default image gets `0x1C0000` (1792 KB), free `0x330000..0x800000` = 4928 KB, see the table below |
+| Slot content | byte-identical to `dist/keycmd-app.bin` (v1.0.0: `1c593036…1b6aed`; the 2026-12-29 run used the earlier image `dffe3ee8…495b43b`) |
 | otadata | points to `ota_0`, entry identical to the previous custom-layout state |
 | NVS | all `kmcomp` items intact (WiFi SSID/pass, LLM/STT URL+keys, SSH host); Launcher added `l_apps/keycmd*`, `l_bonds/owner=keycmd`, `launcher/last_app=KeyCmd` |
 | KeyCmd boot | `[km] ready rssi=-58 mtu=247`, `bonding done ok=1` (no re-pair), WiFi `got_ip <bench-ip> rssi=-32`, heap ~88 KB, `frames` increasing with `txerr=0` |
@@ -113,6 +115,41 @@ Quirks seen while driving the Launcher:
   (no coredump partition in the default table).
 - The OTA list is sorted by downloads by default and holds ~470 entries, so
   use `Refine Search → Order by latest` (or `Text Search`) on a small screen.
+
+### Second OTA install on a device that already has KeyCmd (2026-12-31, later same day)
+
+The run above started from a clean Launcher. Running the same OTA install
+again on the device that already had `keycmd` @`0x170000` (installed by the
+serial upload before) did **not** update that slot in place: LauncherHub's
+`KeyCmd.1.0.0.bin` goes through the menu OTA flow, which allocates the next
+free app label, so the Launcher created a **second** slot and switched boot +
+BLE bond stash to it:
+
+- partition table: `keycmd` 0x170000/0x1C0000 (untouched, `ota_0`) plus
+  `keycm1` 0x330000/0x1C0000 (`ota_1`);
+- `Setting boot` → `BLE bonds: keycmd(5) -> keycm1` →
+  `App registry: save label=keycm1 name=KeyCmd fat= spiffs= appNum=35787186
+  source=KeyCmd.1.0.0.bin ok=1` → `Restarting`; KeyCmd boots from `keycm1`;
+- both slots held the same bytes as `dist/keycmd-app.bin` (sha256
+  `1c593036…1b6aed` each, read back at 0x170000 and 0x330000);
+- a later `lc_upload.py --mode overwrite --name KeyCmd` wrote back into the
+  existing `keycmd` slot (`BLE bonds: keycm1(5) -> keycmd`, `App registry:
+  save label=keycmd … ok=1`, `OK flashed, rebooting`); `keycm1` was then
+  removed from the Launcher console with `partition delete keycm1`
+  (`OK partition deleted`; the app list then shows only `keycmd`), leaving
+  the clean table `keycmd` 0x170000/0x1C0000 + `<free>` 0x330000/0x4D0000
+  (4928 KB).
+
+So on a device that already runs KeyCmd, the menu OTA install produces a
+duplicate slot (`keycm1`) and moves the boot flag and bond stash to it; the
+old slot is not deleted automatically. Use the serial `--mode overwrite` when
+an in-place update of `keycmd` is wanted, or delete the extra slot from the
+Launcher app menu / `partition delete <label>` afterwards.
+
+Driving this second OTA run over the same console needed one extra `nav
+SelPress` after the install manifest (`getInfo … bytes=635`) had arrived; the
+install started only after it (`Display Red Stripe: Installing FW` /
+`HTTP install 1774048 bytes, stream`).
 
 ## Optional custom build: self-built Launcher with a single 4 MB app slot
 
@@ -231,9 +268,19 @@ launcher/tools/lc_upload.py cardputer-keymod/.pio/build/m5stack-cardputer/firmwa
 launcher/tools/lc_upload.py .../firmware.bin --name KeyCmd --mode overwrite
 ```
 
-The uploader waits for the bootscreen, sends `nav SelPress`, runs
-`flash firmware KeyCmd <size>`, streams the image in 2048-byte chunks waiting
-for each `ACK n/<size>`, then captures the boot log of the rebooted KeyCmd.
+The uploader opens the port with RTS cleared before DTR, waits for the
+bootscreen, enters the menu with `nav SelPress` (one press at a time,
+repeated until the `Type 'help' for Serial commands.` banner shows; see the
+notes at the end), runs `flash firmware KeyCmd <size>`, streams the image in
+2048-byte chunks waiting for each `ACK n/<size>`, then captures the boot log
+of the rebooted KeyCmd. Measured on the official 3.1.0 with the v1.0.0 image
+(1,774,048 B, `READY 1774048`, `--mode overwrite` onto the existing `keycmd`
+slot): 4 `nav SelPress` presses before the menu opened, 55.4 s for the
+transfer at the default 40 ms pace, `BLE bonds: keycm1(5) -> keycmd`,
+`App registry: save label=keycmd name=KeyCmd … appNum=7be8cf15 source=KeyCmd
+ok=1`, `OK flashed, rebooting`; the boot log then shows `[boot] KeyCmd
+v1.0.0 (default build)` with NVS intact and `keycmd` @0x170000 is
+byte-identical to `dist/keycmd-app.bin` (sha256 `1c593036…1b6aed`).
 
 What the Launcher does on `flash firmware` (observed on device):
 
@@ -297,9 +344,31 @@ Commands (`launcher/tools/lc_cmd.py "<cmd>"`):
 
 Notes:
 
-* Open the port with DTR/RTS **not** asserted (`dtr=False, rts=False`,
-  or `dtr=True, rts=False` also works for the Launcher); toggling them resets
-  the ESP32-S3 via USB-Serial/JTAG into the selected app.
+* Open the port with RTS cleared first, then DTR (`ser.rts = False;
+  ser.dtr = False`). pyserial asserts both on open; writing `dtr = False`
+  while RTS is still `True` is a chip-reset pulse on the ESP32-S3
+  USB-Serial/JTAG port (`rst:0x15 USB_UART_CHIP_RESET`), which reboots the
+  chip straight into the selected app and skips the bootscreen.
+  `dtr=True, rts=False` also works for the Launcher.
+* `nav SelPress` on the bootscreen is a race: while the bootscreen is up
+  `LongPress` is true, so the Launcher input task runs `resetGlobals()` every
+  ~10 ms and wipes the `SelPress` flag that `nav` sets; the bootscreen loop
+  only sees it if its `check(SelPress)` happens to poll inside that short
+  window. Measured on official 3.1.0: five single presses 500 ms apart were
+  all lost, the bootscreen kept printing and the 5 s auto-boot rebooted into
+  KeyCmd about 20 KB into the upload. Robust host-side pattern: send one
+  press, wait for its `OK nav SelPress` echo, wait up to 250 ms for the
+  `Type 'help' for Serial commands.` banner, and only then send the next
+  press (`lc_upload.py` does this; the bench needed 4 presses). Do not send
+  presses once the menu may be open — a stray `SelPress` there selects the
+  highlighted entry (`OTA`, `SD`, …).
+* Flashing directly from the bootscreen also works (`flash overwrite KeyCmd
+  1774048` right after the banner): the console task handles flash commands
+  while the bootscreen is up. The auto-boot timer still runs, so for that
+  bench run `bootTimer` was temporarily raised with `settings set <json>`
+  (JSON from `settings get`, only `"bootTimer"` changed to 200 → bootscreen
+  holds ≈201 s) and restored to the default `4` (~5 s bootscreen) afterwards
+  (`OK settings loaded` both ways, `settings get` → `"bootTimer":4`).
 * A software reset (Launcher `reboot`, `ESP.restart`) boots straight into the
   selected app (`keycmd`) — the bootscreen only appears on power-on or
   deep-sleep reset. Replug USB to get back to the Launcher.

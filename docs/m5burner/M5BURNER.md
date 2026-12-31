@@ -354,6 +354,11 @@ Chinese:
   Boot: `[wifi] config … configured=1`, `[km] bonding done ok=1` (no re-pair), `[km] ready rssi=-63 mtu=247`, `[wifi] got_ip <bench-ip> rssi=-30`, `[webkbd] listening`.
   Regression 18 passed / 0 warnings / 0 failed (`REGRESSION OK`); a first run right after the OTA was 16/2 only because the 5 s boot capture ended before `[km] ready`.
   Full log in `dist/README.md` §"M5Launcher — LauncherHub OTA install (verified 2026-12-31)".
+- 16:40–17:20 re-verification after the doc changes (same day):
+  - OTA installed again on the device that already had `keycmd` @0x170000 → Launcher created a second slot `keycm1` (`ota_1`) @0x330000 / 0x1C0000 and switched boot + bond stash (`BLE bonds: keycmd(5) -> keycm1`); old `keycmd` untouched; readback of both slots sha256 `1c593036…1b6aed` = `dist/keycmd-app.bin`.
+  - Serial `lc_upload.py --mode overwrite` wrote into `keycmd` (`READY 1774048`, 55.4 s, `BLE bonds: keycm1(5) -> keycmd`, `OK flashed, rebooting`); `partition delete keycm1` removed the duplicate slot → table `keycmd` 0x170000/0x1C0000 + `<free>` 0x330000/0x4D0000 (4928 KB).
+  - NVS preserved through both: console `U` → `keylen=39 … sttkeylen=51`, `~sshprof` → `n=0 active=-1 max=8`; boot log `[wifi] config configured=1`, `[km] bonding done ok=1`, `[km] ready rssi=-63 mtu=247`, `[wifi] got_ip`, `[webkbd] listening`. Regression `18 passed / 0 warnings / 0 failed` after OTA, after serial flash and after the slot cleanup.
+  - `lc_upload.py` fixes: open port with `rts=False` then `dtr=False` (DTR=0 with RTS=1 is a chip reset, `rst:0x15`, that skips the bootscreen); `nav SelPress` repeated one press at a time until `Type 'help' for Serial commands.` (the Launcher wipes the SelPress flag every ~10 ms while the bootscreen is up; 5 single presses 500 ms apart were all lost, the passing run needed 4). Launcher `bootTimer` temporarily set to 200 and restored to 4 (default); `settings get` confirms `"bootTimer":4`.
 - Remaining: LLM/STT/SSH credentials are not on the device yet (`llm keylen=0 mode=mock`, `ssh passlen=0`); enter them on the device.
 - Reproduction scripts (temporary): `/tmp/pw/reg_submit.js` (register + captcha), `/tmp/pw/login.js` (login), `/tmp/pw/upload.js` (fill the form, submits only when `SUBMIT=1`), `/tmp/pw/publish.js` (make public), `/tmp/pw/verify.js` (read back the record).
 

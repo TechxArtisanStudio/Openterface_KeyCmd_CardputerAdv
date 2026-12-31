@@ -77,10 +77,10 @@
 | --- | --- | --- |
 | 适合谁 | 想从 Launcher 菜单启动 KeyCmd，或还要装别的 App | 这台机器只跑 KeyCmd |
 | 第一步烧什么 | 官方 `Launcher-m5stack-cardputer.bin`（3.1.0）到 `0x0` | `dist/keycmd.bin`（7 MB factory 合并镜像）到 `0x0` |
-| 第二步 | 用 `lc_upload.py` 把 `dist/keycmd-app.bin` 装进 Launcher 自动建的 `keycmd` 槽（`0x170000`）；也可以用 Launcher 的 WUI 网页或 SD 卡安装 | 没有第二步，重启即用 |
+| 第二步 | 用 `lc_upload.py` 把 `dist/keycmd-app.bin` 装进 Launcher 自动建的 `keycmd` 槽（`0x170000`）；也可以从 Launcher 的 OTA 菜单在线安装，或用它的 WUI 网页、SD 卡安装 | 没有第二步，重启即用 |
 | 开机行为 | 上电出现 Launcher 启动画面 5 秒：按键进菜单，不按自动进 KeyCmd | 上电直接进 KeyCmd |
 | 升级方式 | 重新上电后 `lc_upload.py --mode overwrite`（同一个槽原位替换） | 重新把合并镜像烧到 `0x0` |
-| 占用空间 | Launcher 1.31 MB + KeyCmd 槽约 1.73 MB（默认版按 64 KB 对齐为 0x1B0000；旧槽 0x1D0000 也能原位覆盖），剩余约 4.8 MB | 独占 7 MB `factory` 分区 |
+| 占用空间 | Launcher 1.31 MB + KeyCmd 槽 1.75 MB（默认版按 64 KB 对齐为 0x1C0000；旧槽 0x1D0000 也能原位覆盖），剩余约 4.8 MB | 独占 7 MB `factory` 分区 |
 
 ![两种分区布局对比](images/keycmd-manual-08-partitions-official.webp)
 
@@ -191,14 +191,15 @@ python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode fir
 
 - **必须用 app-only 的 `dist/keycmd-app.bin`（1,774,048 字节，和 `firmware.bin` 相同）**；不要用 `dist/keycmd.bin`（7 MB factory 合并镜像带自己的 bootloader 和分区表，是方式 B 专用）。
 - 串口不是默认的 `/dev/cu.usbmodem21101` 时，在命令末尾加 `--port <PORT>`（Windows 写 `--port COMx`）。
-- **时机很重要**：脚本启动后会等待最多 6 秒的 `Press the button to enter the Launcher!` 启动画面。如果设备已经进入 KeyCmd 或已经过了 5 秒，脚本会打印 `bootscreen seen: False` 然后等不到回应。正确做法是：**先重新上电，屏幕一出现启动画面就立刻运行这条命令**；错过了就再重新上电一次。
-- 脚本会自动做这几件事：等启动画面 → 发送 `nav SelPress` 进入菜单（暂停 5 秒自动启动）→ 发 `flash firmware KeyCmd 1763744` → 收到 `READY` 后等 3 秒（实测立刻发或只等 1.5 秒都会丢数据、报 `ERR Stream read timeout`）→ 按 2048 字节/块上传、每块等 `ACK` → 设备回 `OK flashed, rebooting` 并自动重启。官方 3.1.0 实测约 1 分钟（默认每块间隔 40 ms）。
-- **另一种装法（不用串口脚本）**：在 Launcher 菜单里选 `WUI` 用浏览器上传，或把镜像拷到 SD 卡从 Launcher 的 OTA / SD 菜单安装。两个注意点：① 文件用 app-only 镜像，不要用合并镜像；② 建议把文件命名为 `KeyCmd.bin` 或 `KeyCmd-<版本号>.bin`——Launcher 3.1.0 是按去掉版本号后的文件名主干（`keycmd`）来提示「更新到此槽」的，`keycmd-app.bin` 的主干是 `keycmdapp`，会被当成新固件另开一个槽（旧槽还在，需手动删）。本次未实测 WUI 和 SD 卡（无 SD 卡可插；原理相同）。
+- **时机很重要**：脚本启动后先以不复位芯片的方式打开串口，再等待最多 9 秒的 `Press the button to enter the Launcher!` 启动画面。如果设备已经进入 KeyCmd 或 5 秒已过，脚本会打印 `could not enter the Launcher menu …` 后退出。正确做法是：**先重新上电（或在 KeyCmd 控制台发 `~sleep 1500`），屏幕一出现启动画面就立刻运行这条命令**；错过了就再重新上电一次。
+- 脚本会自动做这几件事：等启动画面 → 发 `nav SelPress` 进入菜单（暂停 5 秒自动启动）→ 发 `flash firmware KeyCmd 1774048` → 收到 `READY` 后等 3 秒（实测立刻发或只等 1.5 秒都会丢数据、报 `ERR Stream read timeout`）→ 按 2048 字节/块上传、每块等 `ACK` → 设备回 `OK flashed, rebooting` 并自动重启。官方 3.1.0、默认每块间隔 40 ms 实测约 1 分钟（1,774,048 B 用时 55.4 s）。启动画面上单次 `nav SelPress` 可能被丢掉（Launcher 在那里每隔几毫秒就清一次按键标志），所以脚本一次只发一个按键、重复到 Launcher 打印 `Type 'help' for Serial commands.` 为止；样机上按了 4 次才进菜单。自己写脚本打开串口也要同样处理：先把 RTS 拉低再拉低 DTR（在 RTS 仍有效时写 `dtr=False` 是 ESP32-S3 USB-Serial/JTAG 口的一次复位脉冲，会跳过启动画面）。
+- **完全不用线（LauncherHub OTA）**：KeyCmd v1.0.0 已在 Launcher 在线目录里。先让 Launcher 连上 WiFi（在它的串口控制台发 `wifi connect <SSID> <密码>`，返回 `OK connected …`），然后在 Launcher 菜单里选 `OTA` → `[Refine Search]` → `Order by latest` → `KeyCmd` → `OTA Install`。Launcher 会无线下载 `KeyCmd.1.0.0.bin`（1,774,048 B），约半分钟启动 KeyCmd。2026-12-31 实机验证（官方 3.1.0）：在干净的 Launcher 上，OTA 安装会建 `keycmd` 槽，地址 `0x170000`、大小 `0x1C0000`（1792 KB）。**如果设备上已经有 `keycmd` 槽，OTA 安装不会原位更新它**：Launcher 会另建一个槽（`keycm1`，子类型 `ota_1`，本次在 `0x330000`，同样是 `0x1C0000`），并把启动标志和 BLE 绑定暂存切过去（`Setting boot`、`BLE bonds: keycmd(5) -> keycm1`），旧槽原样保留；两个槽的内容都与 `dist/keycmd-app.bin` 逐字节一致。之后再走串口 `--mode overwrite`，会写回 `keycmd` 槽并把启动标志和绑定暂存切回来（`BLE bonds: keycm1(5) -> keycmd`）。多余的槽请到 Launcher 的应用菜单删除，或在 Launcher 控制台发 `partition delete keycm1`（删后分区表为 `keycmd` @0x170000、`<free>` @0x330000，4928 KB）。两次验证中 NVS 设置（WiFi、LLM/STT Key、SSH 档案）、BLE 配对和槽内容（与 `dist/keycmd-app.bin` 逐字节一致）全部保留。OTA 列表默认按下载量排序（约 470 项），用 `[Refine Search]` → `Order by latest` 比翻列表快。
+- **另一种装法（不用串口脚本）**：在 Launcher 菜单里选 `WUI` 用浏览器上传，或把镜像拷到 SD 卡从 Launcher 的 SD 菜单安装。两个注意点：① 文件用 app-only 镜像，不要用合并镜像；② 建议把文件命名为 `KeyCmd.bin` 或 `KeyCmd-<版本号>.bin`——Launcher 3.1.0 是按去掉版本号后的文件名主干（`keycmd`）来提示「更新到此槽」的，`keycmd-app.bin` 的主干是 `keycmdapp`，会被当成新固件另开一个槽（旧槽还在，需手动删）。`WUI` 页面已在实机上打开过（HTTP 200，登录 `admin` / `launcher`）；通过它浏览器上传和 SD 卡安装未实测（无 SD 卡可插；原理相同）。
 - 上传前请关闭占用这个串口的其他程序（串口监视器、另一个脚本等），否则串口会打不开或收不到 `ACK`。
 
 **第 4 步：等脚本结束，设备自动重启进入 KeyCmd。**
 
-终端最后看到 `device: OK flashed, rebooting` 和 `result: OK` 就表示写入成功。Launcher 此时已把分区表改成：`keycmd` 槽在 `0x170000`，大小按 64 KB 对齐（全新安装现在的默认版是 `0x1B0000` = 1728 KB；如果是从旧槽原位覆盖，就沿用原来的 `0x1D0000` = 1856 KB），并标成 `<-- BOOT`。以后每次上电，不按任何键，5 秒后也会自动进入 KeyCmd。
+终端最后看到 `device: OK flashed, rebooting` 和 `result: OK` 就表示写入成功。Launcher 此时已把分区表改成：`keycmd` 槽在 `0x170000`，大小按 64 KB 对齐（全新安装现在的默认版是 `0x1C0000` = 1792 KB；如果是在已有槽上原位覆盖，就沿用原大小，例如旧大镜像留下的 `0x1D0000` = 1856 KB），并标成 `<-- BOOT`。以后每次上电，不按任何键，5 秒后也会自动进入 KeyCmd。
 
 **第 5 步：验证屏幕。** 屏幕出现 `HID PASSTHROUGH` 主界面就成功了；如果 KeyMod 还没配对，会先显示 `Select KeyMod` 或 `Pairing / bonding`，按第 3 节配对后自动回到主界面。
 
@@ -208,14 +209,15 @@ python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode fir
 python3 launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode overwrite
 ```
 
-`--mode overwrite` 只替换已有的 `keycmd` 槽，不会新增槽位，也不会动 NVS 里的 WiFi / API Key / 配对信息。实测升级后分区表仍只有一个 `keycmd` 槽（地址 `0x170000` 不变），KeyCmd 重启后 `bonding done ok=1` 无需重配、WiFi 自动 `got_ip`。如果以后某个新镜像比旧槽大，Launcher 3.1.0 的 `overwrite` 会自动把旧槽删掉、按 64 KB 对齐在原位置重建一个更大的槽（后面有 4.7 MB 空闲区，本次 1,774,048 / 1,841,232 字节的镜像都不需要触发这条路径）。
+`--mode overwrite` 只替换已有的 `keycmd` 槽，不会新增槽位，也不会动 NVS 里的 WiFi / API Key / 配对信息。实测升级后分区表仍只有一个 `keycmd` 槽（地址 `0x170000` 不变），KeyCmd 重启后 `bonding done ok=1` 无需重配、WiFi 自动 `got_ip`。如果设备之前是从 OTA 新建的 `keycm1` 槽启动的，同一条命令会写进 `keycmd` 槽并把启动标志和 BLE 绑定暂存切回 `keycmd`（`BLE bonds: keycm1(5) -> keycmd`），事后把多余的 `keycm1` 删掉即可（Launcher 应用菜单，或在 Launcher 控制台发 `partition delete keycm1`）。如果以后某个新镜像比旧槽大，Launcher 3.1.0 的 `overwrite` 会自动把旧槽删掉、按 64 KB 对齐在原位置重建一个更大的槽（后面有 4.7 MB 空闲区，本次 1,774,048 / 1,841,232 字节的镜像都不需要触发这条路径）。
 
 > **方式 A 常见卡点**
 > - `bootscreen seen: False`：设备当时不在启动画面。重新拔插 USB-C，看到启动画面后立即运行脚本。
+> - `bootscreen seen: False` / `could not enter the Launcher menu`：设备当时不在启动画面，或自动启动计时器在按键生效前就到点了。重新插拔 USB-C（或在 KeyCmd 控制台发 `~sleep 1500`），启动画面一出现立刻重跑脚本。
 > - `device: ERR Stream read timeout`：收到 `READY` 后第一块数据发得太早，被丢掉了（0 秒、1.5 秒都复现过）。请用最新版 `launcher/tools/lc_upload.py`（收到 `READY` 后默认等 3 秒再发第一块）；如果仍出现，加 `--start-delay-ms 4000` 重试。
-> - 一直等 `READY` 或 `ACK` 超时：串口被其他程序占用，或线材接触不良；关掉其他串口程序、换根数据线，重新上电再跑。
+> - 一直等 `READY` 或 `ACK` 超时：串口被其他程序占用，或线材接触不良；关掉其他串口程序、换根数据线，重新上电再跑。如果只传了约 20 KB 就超时、随后设备启动进了 KeyCmd，说明 Launcher 当时还停在启动画面、5 秒自动启动触发了（`nav SelPress` 被丢掉）；新版脚本会重发按键直到菜单横幅出现——重跑一次即可，或者改用上面的 OTA 方式。
 > - 传到一半断了：重新上电再跑同一条命令即可；如果 `--mode firmware` 提示槽已存在或没有空间，就改用 `--mode overwrite`。
-> - 装完想确认槽位：在 Launcher 启动画面/菜单时执行 `python3 launcher/tools/lc_cmd.py "partitions"`。全新安装现在的默认版应看到 `keycmd ... offset=0x170000 size=0x1B0000 (1728Kb) <-- BOOT`、`<free> offset=0x320000 ...`；从旧槽原位覆盖则仍是 `size=0x1D0000 (1856Kb)`、`<free> offset=0x340000 size=0x4C0000 (4864Kb)`（图 2-7 是 2026-12-29 旧镜像安装时的输出，槽大小以实际为准）。
+> - 装完想确认槽位：在 Launcher 启动画面/菜单时执行 `python3 launcher/tools/lc_cmd.py "partitions"`。全新安装现在的默认版应看到 `keycmd ... offset=0x170000 size=0x1C0000 (1792Kb) <-- BOOT`、`<free> offset=0x330000 ...`；在旧槽上原位覆盖则仍是 `size=0x1D0000 (1856Kb)`、`<free> offset=0x340000 size=0x4C0000 (4864Kb)`（图 2-7 是 2026-12-29 旧镜像安装时的输出，槽大小以实际为准）。
 > - 以前装过自编 4 MB 单槽版（`dist/m5launcher-cardputer-4mb.bin`）：按 2.2 第 1 步的「分两段写」重烧官方 Launcher 3.1.0 即可切回官方布局，然后照第 2–5 步安装 KeyCmd；NVS 设置会保留（旧槽位残留数据在空闲区里，Launcher 会自动忽略）。自编版仍保留在 `launcher/` 作为离线/自编构建变体，原理见另一篇文章《给 M5Launcher 换一张 4 MB 大槽》。
 
 ### 2.3 方式 B：独立运行（手把手 2 步）
@@ -247,8 +249,8 @@ python3 -m esptool --chip esp32s3 -p <PORT> -b 921600 \
 
 **对照检查清单（方式 A）**：
 
-- [ ] `lc_upload.py` 打印 `device: READY 1900032` → 数据全部发完 → `device: OK flashed, rebooting` → `result: OK`。
-- [ ] `partitions` 输出里有 `keycmd  type=app subtype=ota_0  offset=0x170000  size=0x1B0000 (1728Kb)  <-- BOOT`（全新安装；覆盖旧槽时是 `0x1D0000 (1856Kb)`），`Flash size: 8Mb`，后面跟着一段 `<free>` 空闲区（约 4.8–4.9 MB）。
+- [ ] `lc_upload.py` 打印 `device: READY 1774048` → 数据全部发完 → `device: OK flashed, rebooting` → `result: OK`。
+- [ ] `partitions` 输出里有 `keycmd  type=app subtype=ota_0  offset=0x170000  size=0x1C0000 (1792Kb)  <-- BOOT`（全新安装；原位覆盖旧的 `0x1D0000 (1856Kb)` 槽时沿用原大小），`Flash size: 8Mb`，后面跟着一段 `<free>` 空闲区（约 4.8 MB）。
 - [ ] 重启后屏幕显示 `HID PASSTHROUGH`（或正在扫描/配对），顶栏显示 `KM` 和绿点。
 - [ ] 串口日志（115200）出现 `[km] bonding done ok=1`、`[km] ready rssi=... mtu=247`；WiFi 配置后出现 `[wifi] got_ip ...`。
 
@@ -662,7 +664,7 @@ key enter
 - 档案存在设备 NVS 的 `kmprof` 命名空间（每条一套 `host/port/user/pass/os`；字符串截 40 字符，端口非法回退 22），**重启不丢**，和 WiFi / LLM 设置保存在同一块 NVS 分区。原来的单条表单（`kmcomp` 里的 `sshHost/sshPort/sshUser/sshPass`）继续同步保存当前档案的值。
 - **改了立刻存**：字段按 `Enter` 确认、`OS` 行切换、在列表里选中档案、`n` 新建，都会立刻写回并打印 `[sshprof] update …` / `[sshprof] add …`；没有单独的“保存”按钮。编辑到一半按 `Fn+Esc` 取消则还原原值，档案不变。
 - 密码和其它设置一样**明文存在 NVS**，界面上一律显示 `******`，只有进入编辑时才看得到输入；档案只保存在这台 Cardputer 上，不会随 WiFi / LLM 请求上传。
-- 串口调试：第 12 节的 `~sshprof` 系列命令可打印档案清单（只显示密码长度）、添加 / 选中 / 删除 / 改 OS / 清空。
+- 串口调试：第 12 节的 `~sshprof` 系列命令可打印档案清单（只显示密码长度）、添加 / 选中 / 删除 / 改 OS / 清空。想免键盘写入 SSH 凭据，用 `~sshprof add <host> <port> <user> <pass|-> [linux|win|mac|bsd|other]` 再加 `~sshprof sel <i>`：新建的是正式档案，开机时当前档案会覆盖表单（单字母 `H <host> <port> <user> [pass]` 命令只改表单里的值）。
 
 #### extkbd 版固件：连接 SSH 时 WiFi 会自动“让路”
 
@@ -756,6 +758,8 @@ extkbd 版固件多了 USB Host 协议栈（静态 RAM 多占约 33 KB），开�
 
 4. 用 `w`/`s` 移到 `[ Save & back ]` 按 `Enter` 保存到 NVS 并返回；保存后右下角来源会从 `mock` 变成 `endpoint`。
 
+> **不想用键盘（串口控制台）**：`L <url> <model> <key>` 一行把对话模型三个字段写入 NVS，`Z <stturl|-> <sttmodel> <sttkey|->` 写入 STT 三个字段（`-` 表示留空）。整行一次发送；`U` 可回读（只显示密钥长度，不打印密钥）。见第 12 节。
+
 ### 10.4 WiFi 配置（Agent → WiFi config）
 
 ![WiFi config 实机截图](images/keycmd-manual-shot-wifi-config.webp)
@@ -834,7 +838,8 @@ python3 cardputer-keymod/tools/llm_bridge.py --port /dev/cu.usbmodem21101
 | --- | --- |
 | `i` / `j` / `U` | 打印连接配对信息 / SSH 状态 / LLM 与 STT 配置模式（`U` 不打印密钥） |
 | `R` | 断开并重新扫描 KeyMod |
-| `b` / `L` / `S` | 运行内置 `hello` 宏 / 重新加载宏 / 打印 SD 状态与宏列表 |
+| `b` / `S` / `D` | 运行内置 `hello` 宏 / 打印 SD 状态与宏列表 / 重新挂载 SD 卡 |
+| `L <url> <model> <key>` / `Z <stturl\|-> <sttmodel> <sttkey\|->` | 从串口一行直接写 LLM / STT 配置到 NVS——不用在设备上一个个敲长 API Key（`-` 表示该 STT 字段留空；2026-12-31 实机验证）。`U` 可回读已存值，只显示密钥长度 |
 | `o` | 离线终端自测（等同 SSH 页按 `o`） |
 | `M` | 切换 SSH 的 Opt 模式（等同 `Fn+Opt`） |
 | `~mem` | 打印内存 / 堆信息 |
