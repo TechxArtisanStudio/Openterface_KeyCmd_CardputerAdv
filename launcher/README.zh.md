@@ -19,6 +19,8 @@
 
 Launcher 的 WUI 或 SD 卡安装也用同一个 `keycmd-app.bin`（这里没实测：没插 SD 卡，WebUI 也没测）。
 
+也可以在线安装：KeyCmd v1.0.0 已进入 Launcher 在线目录（OTA 菜单搜 `KeyCmd`），数据来自 LauncherHub（fid `2138449841549950978`）。LauncherHub 存的是合并的 M5Burner 镜像，标注 app 偏移 `0x10000`、大小 1,774,048 B，Launcher 会自行从中提取 app——不需要线缆或 SD 卡。
+
 观察到的结果：
 
 | 项目 | 结果 |

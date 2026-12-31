@@ -28,7 +28,7 @@
 | **M5Launcher**（官方 3.1.0+） | 先把原厂 `Launcher-m5stack-cardputer.bin` 烧到 `0x0`，再把纯 app 镜像装进 Launcher 槽：`.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode firmware`（手册 §2.2，[`launcher/README.zh.md`](launcher/README.zh.md)） |
 | **独立运行** | 把合并镜像 `dist/KeyCmd-v1.0.0-factory.bin` 烧到 `0x0`，不需要 Launcher（手册 §2.3） |
 
-配合 Launcher 请用 `dist/keycmd-app.bin`（USB-host 变体用 `keycmd-extkbd-app.bin`），不要把合并的 factory 镜像交给 Launcher。两个 app 镜像都是 v1.0.0，都能装进原厂 `keycmd` 槽；详见 [`dist/README.md`](dist/README.md)。
+配合 Launcher 请用 `dist/keycmd-app.bin`（USB-host 变体用 `keycmd-extkbd-app.bin`），不要把合并的 factory 镜像交给 Launcher。两个 app 镜像都是 v1.0.0，都能装进原厂 `keycmd` 槽；详见 [`dist/README.md`](dist/README.md)。KeyCmd 也已进入 Launcher 在线目录（OTA 菜单搜 `KeyCmd`），已经装了 M5Launcher 的设备可以直接无线安装。
 
 ## 构建
 

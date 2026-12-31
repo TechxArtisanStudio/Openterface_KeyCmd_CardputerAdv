@@ -28,6 +28,12 @@ Verified procedure on the Cardputer-Adv (8 MB):
 The Launcher's WUI or SD-card install works with the same `keycmd-app.bin`
 (not exercised here: no SD card inserted; WebUI not tested).
 
+Or install over the air: KeyCmd v1.0.0 is in the Launcher online catalog
+(OTA menu → search `KeyCmd`), pulled from LauncherHub (fid
+`2138449841549950978`). LauncherHub lists the merged M5Burner image with the
+app at offset `0x10000` (1,774,048 B), and Launcher extracts the app from it —
+no cable or SD card needed.
+
 Observed results:
 
 | Item | Result |

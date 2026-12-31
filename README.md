@@ -42,6 +42,8 @@ mouse — no software, drivers or network on the target.
 Launcher users take `dist/keycmd-app.bin` (`keycmd-extkbd-app.bin` for the
 USB-host variant) — never the merged factory image. Both are v1.0.0 and fit
 the stock `keycmd` slot; see [`dist/README.md`](dist/README.md).
+KeyCmd is also in the Launcher online catalog (OTA menu → `KeyCmd`), so a
+device already running M5Launcher can install it without a cable.
 
 ## Build
 
