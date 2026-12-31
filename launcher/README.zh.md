@@ -1,0 +1,200 @@
+# Cardputer-Adv 上的 M5Launcher：官方 3.1.0 路径（推荐）+ 可选的自定义 4 MB 构建
+
+*语言：**中文** | [English](README.md)*
+
+## 推荐：原厂 M5Launcher 3.1.0 —— 不需要自定义 Launcher（2026-12-29 验证）
+
+原厂 Launcher 的 `app0` 槽（`0x150000`，1.31 MB）只放 Launcher 本身。安装的应用由 Launcher 在空闲 flash 区按需创建 OTA 槽（`launcherPartitionCreateOtaApp` / `launcherSelectInstallLayout`），所以 1.86 MB 的 KeyCmd app 完全装得下。
+
+在 Cardputer-Adv（8 MB）上验证过的步骤：
+
+1. 把官方 `Launcher-m5stack-cardputer.bin`（3.1.0 发行版，1,386,928 B，sha256 `5f3f74c8…ecb25a`）烧到 `0x0`。要保留已有 NVS 设置，请分开写 `0x0..0x9000`（bootloader + 分区表）和 `0x10000..`（app）；合并镜像在 NVS 区域是 `0xFF`，整文件盲写 `0x0` 会把它清掉。
+2. 在 Launcher 启动画面（`Press the button to enter the Launcher!`）安装纯 app 镜像：
+
+```sh
+.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode firmware
+# 以后升级，同一槽：
+.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode overwrite
+```
+
+Launcher 的 WUI 或 SD 卡安装也用同一个 `keycmd-app.bin`（这里没实测：没插 SD 卡，WebUI 也没测）。
+
+观察到的结果：
+
+| 项目 | 结果 |
+| --- | --- |
+| Launcher 版本 | `Launcher 3.1.0` |
+| 默认布局 | `app0` 0x10000/0x150000，`coredump` 0x160000/0x10000，空闲 0x170000..0x800000（6720 KB） |
+| 安装后 | `keycmd` `app/ota_0` @ `0x170000`，大小 `0x1D0000`（1856 KB），标记 `<-- BOOT`；空闲 `0x340000..0x800000` = 4864 KB（4.75 MB） |
+| 槽内容 | 与 `dist/keycmd-app.bin` 逐字节一致（`dffe3ee8…495b43b`） |
+| otadata | 指向 `ota_0`，表项与之前自定义布局状态相同 |
+| NVS | 所有 `kmcomp` 项完好（WiFi SSID/密码、LLM/STT URL+Key、SSH 主机）；Launcher 新增了 `l_apps/keycmd*`、`l_bonds/owner=keycmd`、`launcher/last_app=KeyCmd` |
+| KeyCmd 启动 | `[km] ready rssi=-58 mtu=247`，`bonding done ok=1`（无需重新配对），WiFi `got_ip <bench-ip> rssi=-32`，堆约 88 KB，`frames` 递增且 `txerr=0` |
+| 升级（`--mode overwrite`） | 复用 `0x170000` 的同一个槽（不产生重复分区），内容再次与 `keycmd-app.bin` 一致，KeyCmd 重启后绑定 + WiFi 都在 |
+| 串口上传速度 | 默认 `--pace-ms 40` 在官方 3.1.0 上耗时 57.5 s，没有看门狗复位 |
+| 主机侧注意点 | 收到 `READY` 后要等 `--start-delay-ms 3000`（现为默认）再发第一块：0 ms 或 1.5 s 时设备回 `ERR Stream read timeout` 并丢数据；3.0 s 稳定可用。 |
+
+说明：
+- 用 `keycmd-app.bin`（纯 app）。**不要**通过 Launcher 安装 `dist/keycmd.bin`（合并的 7 MB factory 镜像）：它带自己的 bootloader + 分区表，只用于独立 USB 烧写。
+- 进 Launcher 菜单需要开机/深睡复位；普通复位（USB 串口、看门狗、`reboot`）直接启动选中的应用。
+- 官方 3.1.0 的串口上传即使在 57 s 也没触发任务看门狗（下面的补丁 0002 只对我们用 KeyCmd platform 配置自建的 Launcher 需要，那种情况下同样的上传约 30 s 就会触发）。
+- 之前自定义布局的旧数据可能留在新的空闲区（例如旧的 `0x420000` 槽）；Launcher 会忽略未分区的字节，新槽会覆盖它们。
+
+## 可选的自定义构建：自建 Launcher，单个 4 MB app 槽
+
+这个目录也包含构建并烧写 **自定义 M5Launcher**（Cardputer-Adv，8 MB flash，布局为**一个 4 MB app 槽**）所需的一切。只有在你用 KeyCmd 的 platform 从源码构建 Launcher（我们本地构建的 Launcher 约 1.53 MB，比原厂 1.31 MB 的 `app0` 大），或者想把串口上传看门狗修复内置进去时才需要它。对 KeyCmd 用户来说，上面那个原厂官方二进制是推荐路径。
+
+镜像是混合体：
+
+| 区域 | 来源 |
+| --- | --- |
+| `0x0000..0x8000` bootloader | 上游 `Launcher-2.9.1-cardputer.bin`（官方发行版）。它的 `[boot]` 钩子在开机 / 深睡复位时显示 "Press the button to enter the Launcher!" 启动画面，其他复位直接启动选中的应用。 |
+| `0x8000..0x8C00` 分区表 | 由 `partitions/custom_8Mb_4mb.csv` 构建 |
+| `0x8C00..0x10000` | `0xFF`（`0xE000..0x10000` 的 otadata 空白 → 首次启动停留在 Launcher） |
+| `0x10000..` app | 我们的 M5Launcher 构建（上游 `d32bf1f`）加上 `patches/` 里的补丁 |
+
+## 分区布局
+
+`partitions/custom_8Mb_4mb.csv`：
+
+```
+nvs,      data, nvs,      0x9000,   0x5000,
+otadata,  data, ota,      0xE000,   0x2000,
+app0,     app,  test,     0x10000,  0x400000,
+coredump, data, coredump, 0x410000, 0x10000,
+```
+
+* `0x10000..0x410000`（4 MB）是 Launcher 本身（`app0`，类型 `app`，子类型 `test`）。
+* `0x420000..0x800000`（约 3.9 MB）空着给安装的应用。装入 KeyCmd 时，Launcher 在 `0x420000` 创建 `keycmd`（`app/ota_0`），1,900,544 B（1,856 KB），标记 BOOT；之后空闲空间为 `0x5F0000`，2,112 KB（够再放一个 1.8 MB 应用）。
+* `nvs`（20 KB）存放 `kmcomp`（KeyCmd 设置）、`nimble_bond`（BLE 绑定）和 M5GFX/PHY 数据；Launcher 的 BLE 绑定暂存放在同一 NVS 分区里它自己的 `l_bonds` 命名空间，所以烧写这个镜像**不会**清掉 KeyCmd 设置。
+
+## 补丁（在 `patches/`，适用于 M5Stick-Launcher `d32bf1f`）
+
+1. `0001-partition-table-idf6-flash-write-guard.patch` —— ESP-IDF 6.x 拒绝（开了 `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS=y` 时会中止）对正在运行 app 之外区域的 flash 擦写。M5Launcher 需要重写 `0x8000` 处的分区表，所以 `LauncherFlashWriteGuard` 临时换入一份 `region_protected = nullptr` 的 `os_func` 副本。
+2. `0002-serial-console-upload-watchdog.patch` —— 每个串口上传 ACK 后 `vTaskDelay(1)`：控制台任务在流式发送 1.8 MB app 时会占住 CPU 0，否则约 30 s 后触发任务看门狗。
+3. `0003-cardputer-4mb-slot.patch` —— 把 `m5stack-cardputer` 板级 env 指向 `support_files/custom_8Mb_4mb.csv` 并加入这个 CSV。
+
+对 `platformio.ini` 的本地构建改动（没做成补丁，因为路径因机器而异；构建复用 KeyCmd 的 PlatformIO core 和内置 platform，不下载包）：
+
+```diff
+-core_dir = .pio/core
++; core_dir = .pio/core  # use PLATFORMIO_CORE_DIR shared with KeyCmd build
+-platform = https://github.com/pioarduino/platform-espressif32/releases/download/61.04.00/platform-espressif32.zip
+-platform_packages = framework-arduinoespressif32-libs @ https://github.com/bmorcelli/myLibBuilder/releases/download/builds/launcher_v4_esp32-arduino-libs-20261201-132518.tar.gz
++platform = file:///ABS/PATH/cardputer-keymod/platform/espressif32
++; platform_packages disabled for local build: reuse cached framework-arduinoespressif32-libs 6.1.1
+ extra_scripts =
+-    pre:support_files/check_submodules.py
+     pre:support_files/prep_web_files.py
+```
+
+## 构建并烧写 Launcher 镜像
+
+```sh
+# 1. 取上游源码并打补丁
+git clone https://github.com/bmorcelli/M5Stick-Launcher /tmp/M5Stick-Launcher
+cd /tmp/M5Stick-Launcher && git checkout d32bf1f
+git apply /ABS/PATH/launcher/patches/0001-*.patch \
+          /ABS/PATH/launcher/patches/0002-*.patch \
+          /ABS/PATH/launcher/patches/0003-*.patch
+# 2. 按上面的 diff 修改 platformio.ini（共享 .pio-core + 本地 platform 路径）
+PLATFORMIO_CORE_DIR=/ABS/PATH/.pio-core /ABS/PATH/.venv/bin/pio run -e m5stack-cardputer
+# -> .pio/build/m5stack-cardputer/firmware.bin（1,525,968 B）+ partitions.bin
+
+# 3. 下载官方 Cardputer 发行版 bin（2.9.1）作为 bootloader
+#    -> /tmp/Launcher-2.9.1-cardputer.bin（1,422,720 B，sha256 2adff1ad…acb024）
+
+# 4. 构建混合镜像（这次构建期望 sha256 0f5f0af0…b85e9d）
+python3 /ABS/PATH/launcher/tools/make_hybrid.py \
+  --base /tmp/Launcher-2.9.1-cardputer.bin \
+  --app /tmp/M5Stick-Launcher/.pio/build/m5stack-cardputer/firmware.bin \
+  --partitions /tmp/M5Stick-Launcher/.pio/build/m5stack-cardputer/partitions.bin \
+  -o m5launcher-cardputer-4mb.bin
+
+# 5. 整包烧到 0x0（bootloader + 分区表 + app）
+.venv/bin/python .pio-core/packages/tool-esptoolpy/esptool.py --chip esp32s3 \
+  -p /dev/cu.usbmodem21101 -b 921600 write_flash 0x0 m5launcher-cardputer-4mb.bin
+```
+
+`make_hybrid.py` 会打印生成的分区表和 sha256，并拒绝大于 4 MB 槽的 app。
+
+## 把 KeyCmd 装进 Launcher 槽
+
+Launcher 镜像烧好后，设备启动到 Launcher 启动画面（5 s 计时，或按任意键 / `SelPress`），此时 `otadata` 空白，所以会停留在 Launcher。
+
+**通过 Launcher 串口控制台**（推荐；能让 Launcher 管理的槽、启动标志和 BLE 绑定暂存保持一致）：
+
+```sh
+# 设备必须停在 "Press the button to enter the Launcher!"
+launcher/tools/lc_upload.py cardputer-keymod/.pio/build/m5stack-cardputer/firmware.bin \
+  --name KeyCmd --mode firmware
+# 以后原地替换 app：
+launcher/tools/lc_upload.py .../firmware.bin --name KeyCmd --mode overwrite
+```
+
+上传工具等待启动画面，发 `nav SelPress`，执行 `flash firmware KeyCmd <size>`，按 2048 字节分块发送并等待每个 `ACK n/<size>`，最后抓取重启后 KeyCmd 的启动日志。
+
+Launcher 收到 `flash firmware` 时做的事（在设备上观察到的）：
+
+* 在 `0x420000` 创建 `keycmd`（`app/ota_0`，1,900,544 B），标记 BOOT，写 otadata；
+* 把当前生效的 `nimble_bond` 记录换进它自己的 `l_bonds` 暂存区（按 app 标签索引），按标签启动应用时再恢复目标的暂存区（`launcherBootAppByLabel` → `launcherBleBondsSwitchTo`），这样从 Launcher 菜单启动也能保住配对/绑定。
+
+**或者直接用 esptool**（调试时用的快速路径）：
+
+```sh
+.venv/bin/python .pio-core/packages/tool-esptoolpy/esptool.py --chip esp32s3 \
+  -p /dev/cu.usbmodem21101 -b 921600 write_flash 0x420000 \
+  cardputer-keymod/.pio/build/m5stack-cardputer/firmware.bin
+```
+
+这样会绕过 Launcher 的绑定暂存切换和槽注册表，所以正常安装请优先用串口控制台上传。
+
+## 硬件验证（Cardputer-Adv，MAC b8:1f:3f:71:fc:a0，2026-12-29）
+
+* 混合镜像 1,591,504 B，sha256 `0f5f0af0827ea811ad725113505293013f3917f2bc57996ece9d23efb9b85e9d`，烧到 `0x0`；Launcher `version` → `Launcher dev`，控制台在 115200、DTR/RTS = False 下有响应。
+* 装入 KeyCmd 后（经 Launcher 串口上传）的 `partitions`：
+
+  ```
+  nvs  data/nvs  @0x009000  0x005000  (20 KB)
+  otadata data/ota @0x00E000 0x002000 (8 KB)
+  app0 app/test  @0x010000  0x400000  (4096 KB)   # Launcher
+  coredump data/coredump @0x410000 0x010000 (64 KB)
+  keycmd app/ota_0 @0x420000 0x1D0000 (1856 KB)  <-- BOOT
+  <free> @0x5F0000 0x210000 (2112 KB)
+  ```
+
+  Flash 大小 8 MB。
+* 启动 KeyCmd（槽 `0x420000`，1,860,368 B，sha256 `dffe3ee8…495b43b`）：BLE 已绑定重连 KeyMod（`<keymod-mac>`）成功（`[km] bonding done ok=1`，`[km] ready rssi=-57 mtu=247 noRsp=1`），WiFi station 连上（`[wifi] got_ip <bench-ip> rssi=-32`），堆空闲 87 KB / 最大块 36,852 B，心跳帧和 KeyMod `[rx]` 帧持续递增且 `txerr=0`。
+* 观察到的启动路由：开机/深睡复位 → Launcher 启动画面；Launcher 超时 / `SelPress` → Launcher 菜单；Launcher `reboot` 或选择启动 KeyCmd → KeyCmd（`[boot] Turned on because … --> 12`）。
+
+## 串口控制台参考（Launcher，常开，115200 8N1）
+
+命令（`launcher/tools/lc_cmd.py "<cmd>"`）：
+
+* `help`、`version`、`whoami`
+* `nav NextPress|PrevPress|SelPress|EscPress|UpPress|DownPress` —— 模拟按键；启动画面上 `SelPress` 进入菜单。
+* `partitions`；`partition create|delete|deleteall|edit …`
+* `flash firmware|overwrite <name> <size>` —— 二进制上传（见上）
+* `wifi …`、`settings get`、`settings set <json>`（如 `bootToApp`、`bootTimer`）、`calibrate`、`reboot`
+
+说明：
+
+* 打开端口时 DTR/RTS **不要**拉高（`dtr=False, rts=False`，Launcher 下 `dtr=True, rts=False` 也能用）；拉高会把 ESP32-S3 经 USB-Serial/JTAG 复位进选中的应用。
+* 软件复位（Launcher `reboot`、`ESP.restart`）直接启动选中的应用（`keycmd`）——启动画面只在开机或深睡复位时出现。重新插拔 USB 回到 Launcher。
+* 在 Cardputer-Adv 的原生 USB-Serial/JTAG 口上，深睡会让 USB 设备消失；端口重新枚举时主机可能会复位芯片。
+
+## 文件
+
+```
+launcher/
+  README.md
+  README.zh.md
+  partitions/custom_8Mb_4mb.csv
+  patches/0001-partition-table-idf6-flash-write-guard.patch
+  patches/0002-serial-console-upload-watchdog.patch
+  patches/0003-cardputer-4mb-slot.patch
+  tools/make_hybrid.py    hybrid image builder (bootloader + PT + app)
+  tools/lc_cmd.py         send one command to the Launcher serial console
+  tools/lc_upload.py      upload an app image over the Launcher serial console
+  tools/nvs_decode.py     decode an ESP-IDF NVS partition dump (strings, blobs)
+```

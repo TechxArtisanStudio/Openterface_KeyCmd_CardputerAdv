@@ -1,5 +1,7 @@
 # Openterface KeyCmd — Cardputer-Adv app
 
+*Languages: **English** | [中文](README.zh.md)*
+
 **KeyCmd** is the app running on an **M5Stack Cardputer-Adv** (ESP32-S3) that
 controls an **Openterface KeyMod** (the hardware KVM device). The Cardputer
 acts as a BLE central that speaks the KeyMod GATT protocol (service `0xFFF0`,
@@ -266,7 +268,9 @@ project builds without fetching from upstream registries; the platform copy in
 ## Documentation
 
 `dist/README.md` contains the detailed feature notes, serial bench console
-reference and the hardware verification log.
+reference and the hardware verification log. The user manual is bilingual:
+English [`docs/keycmd-manual/manual.md`](docs/keycmd-manual/manual.md) (default)
+and Chinese [`docs/keycmd-manual/manual.zh.md`](docs/keycmd-manual/manual.zh.md).
 
 ## Blender assets & training video
 

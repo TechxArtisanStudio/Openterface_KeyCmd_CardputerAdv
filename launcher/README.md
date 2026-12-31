@@ -1,5 +1,7 @@
 # M5Launcher on Cardputer-Adv: official 3.1.0 path (preferred) + optional custom 4 MB build
 
+*Languages: **English** | [中文](README.zh.md)*
+
 ## Preferred: stock M5Launcher 3.1.0 — no custom Launcher needed (verified 2026-12-29)
 
 The stock Launcher's `app0` slot (`0x150000`, 1.31 MB) only holds the Launcher
@@ -251,6 +253,7 @@ Notes:
 ```
 launcher/
   README.md
+  README.zh.md
   partitions/custom_8Mb_4mb.csv
   patches/0001-partition-table-idf6-flash-write-guard.patch
   patches/0002-serial-console-upload-watchdog.patch
