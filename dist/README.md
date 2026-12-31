@@ -1758,3 +1758,17 @@ simulates "no KeyMod" for the no-link menu and web-keyboard tests), `~<key>`).
   `b943844cad48d03591cf5552973ce53841432b76f07a759a248af5ecb43d377c`.
   dist binaries refreshed and flashed to `0x170000` (verify_flash digest
   matched; slot headroom 24,016 B).
+- 2026-12-31: **M5Burner desktop 0x0 regression.** `KeyCmd-v1.0.0-factory.bin`
+  flashed via the M5Burner desktop app (3.0.0, macOS) at `0x000` with the
+  standard `write_flash -z` command: `Hash of data verified.` /
+  `Burn successfully` (~17 s). After reset the serial log shows
+  `[boot] KeyCmd v1.0.0 (default build)`, `[fb] back buffer 4bit 16200 bytes
+  palette ok=1`, BLE `ready rssi=-69 mtu=247`, `bonding done ok=1`.
+  `tools/keycmd_regress.py --port /dev/cu.usbmodem21201 --tls-rounds 0`:
+  16 passed / 0 warnings / 2 failed; both failures are the WiFi checks because
+  a whole-flash write at 0x0 clears NVS (`[wifi] config ssid=(none)
+  configured=0`) — expected for a clean-device flash. Bench notes: the desktop
+  app's legacy catalog does not list new WebBurner firmwares (KeyCmd was added
+  through its local `packages/firmware` cache), its self-updated esptool had to
+  be restored to the bundled 4.7-dev Python package, and the burn args needed
+  `--before usb_reset --no-stub` over native USB-Serial/JTAG.
