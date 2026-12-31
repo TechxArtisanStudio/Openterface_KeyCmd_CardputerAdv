@@ -13,7 +13,7 @@ mouse — no software, drivers or network on the target.
 
 ![KeyCmd main screen: HID passthrough](docs/keycmd-manual/images/cardputer-keycmd-launcher.webp)
 
-**New here? Use the user manual — every step has a figure:**
+**New here? Start with the user manual — every step has a figure:**
 [English](docs/keycmd-manual/manual.md) · [中文](docs/keycmd-manual/manual.zh.md)
 
 ## What it does
@@ -22,9 +22,8 @@ mouse — no software, drivers or network on the target.
   gyro mouse layer (manual §6).
 - **Macros** — 17 built-in (lock, terminal, browser, screenshot, volume) plus
   `/macros/*.txt` from microSD (manual §7).
-- **Two ways to type without the thumb keyboard** — phone web keyboard over
-  WiFi (default build) and a USB external keyboard (USB-host `extkbd` build)
-  (manual §5).
+- **Phone web keyboard & USB external keyboard** — the default build serves a
+  web keyboard over WiFi; the `extkbd` build accepts a USB keyboard (manual §5).
 - **SSH terminal** — over the KeyMod BLE-Eth tunnel, with up to 8 saved
   profiles tagged by target OS type (manual §9).
 - **Agent + voice** — an OpenAI-compatible LLM plans and runs HID, macro and SSH
@@ -36,19 +35,18 @@ mouse — no software, drivers or network on the target.
 
 | Route | How |
 | --- | --- |
-| **M5Burner** (easiest) | Flash KeyCmd v1.0.0 at `0x0` from <https://burner.m5stack.com/firmware/2138449841549950978> |
+| **M5Burner** (easiest) | Flash v1.0.0 at `0x0` from <https://burner.m5stack.com/firmware/2138449841549950978> (*Tools* / *Cardputer-Adv*, published 2026-12-31) |
 | **M5Launcher** (official 3.1.0+) | Flash the stock `Launcher-m5stack-cardputer.bin` at `0x0`, then install the app-only image into a Launcher slot: `.venv/bin/python launcher/tools/lc_upload.py dist/keycmd-app.bin --name KeyCmd --mode firmware` (manual §2.2, [`launcher/README.md`](launcher/README.md)) |
 | **Standalone** | Flash the merged image `dist/KeyCmd-v1.0.0-factory.bin` at `0x0` — no Launcher needed (manual §2.3) |
 
-Use `dist/keycmd-app.bin` with the Launcher (`keycmd-extkbd-app.bin` for the
-USB-host variant); never feed the merged factory image to it. Both app images
-are v1.0.0 and fit the stock Launcher `keycmd` slot. See
-[`dist/README.md`](dist/README.md) for the images and details.
+Launcher users take `dist/keycmd-app.bin` (`keycmd-extkbd-app.bin` for the
+USB-host variant) — never the merged factory image. Both are v1.0.0 and fit
+the stock `keycmd` slot; see [`dist/README.md`](dist/README.md).
 
 ## Build
 
-Requires Python 3 and PlatformIO; all third-party libraries and the ESP32
-platform are vendored, so no upstream downloads are needed.
+Needs Python 3 and PlatformIO; libraries and the ESP32 platform are vendored,
+so builds work offline.
 
 ```sh
 python3 -m venv .venv
@@ -65,9 +63,9 @@ PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run -d cardputer-keymod -e m5st
   -t upload --upload-port /dev/cu.usbmodem21101
 ```
 
-The serial boot banner prints `[boot] KeyCmd v1.0.0 (default build)` or
-`(extkbd build)`. The custom single-slot 4 MB Launcher build in `launcher/` is
-optional — see [`launcher/README.md`](launcher/README.md).
+The boot banner prints `[boot] KeyCmd v1.0.0 (default build)` or
+`(extkbd build)`. The optional custom 4 MB Launcher build in `launcher/` has
+its own guide: [`launcher/README.md`](launcher/README.md).
 
 ## Repository layout
 
@@ -84,31 +82,21 @@ docs/keycmd-manual/      bilingual user manual and its figures
 
 ## Host tools
 
-- `cardputer-keymod/tools/llm_bridge.py --port <serial-port>` — LLM/STT bridge
-  for when WiFi is not connected (`--mock` for simulated replies).
-- `tools/cardputer_bench.py` — serial console, key injection, screenshots, LLM stub.
-- `tools/keycmd_regress.py` — read-only BLE + WiFi + heap regression run.
-- `tools/ssh_test_server.py`, `tools/tcp_relay.py` — local test SSH server and TCP relay.
-
-## M5Burner
-
-KeyCmd v1.0.0 is published on M5Burner (approved 2026-12-31):
-<https://burner.m5stack.com/firmware/2138449841549950978> — category *Tools*,
-device *Cardputer-Adv*, merged image flashed at `0x0`. The listing states that
-Openterface KeyMod hardware is required and links to the product page.
+`tools/` holds bench helpers — `cardputer_bench.py` (serial console, key
+injection, screenshots, LLM stub), `keycmd_regress.py` (read-only BLE/WiFi/heap
+regression), `ssh_test_server.py` and `tcp_relay.py`. `llm_bridge.py --port
+<serial-port>` bridges LLM/STT over serial when WiFi is off (`--mock` for
+simulated replies).
 
 ## Security notes
 
 No API keys, passwords, tokens, MAC addresses or internal hosts are stored in
-this repository. LLM/STT keys, WiFi credentials, SSH settings and BLE pairing
-PINs live only in the device's NVS and are entered on the device. The default
-LLM configuration is `mock` (no network credentials); KeyMod default BLE pairing
-PINs are `666666` (current firmware) and `000000` (legacy).
+this repository — LLM/STT keys, WiFi credentials, SSH settings and BLE pairing
+PINs live only in device NVS. The default LLM config is `mock` (no network
+credentials); default KeyMod BLE pairing PIN is `666666` (current firmware) or
+`000000` (legacy).
 
-## Documentation
+## More docs
 
-| Document | What it covers |
-| --- | --- |
-| [User manual (EN)](docs/keycmd-manual/manual.md) / [中文](docs/keycmd-manual/manual.zh.md) | Install, pairing, pages, typing, SSH, Agent, upgrade, FAQ — with figures |
-| [`dist/README.md`](dist/README.md) | Feature notes, serial bench console reference, hardware verification log |
-| [`launcher/README.md`](launcher/README.md) / [中文](launcher/README.zh.md) | M5Launcher install routes, custom build, patches |
+- [`dist/README.md`](dist/README.md) — feature notes, serial bench console, hardware verification log
+- [`launcher/README.md`](launcher/README.md) — M5Launcher routes, custom build, patches
