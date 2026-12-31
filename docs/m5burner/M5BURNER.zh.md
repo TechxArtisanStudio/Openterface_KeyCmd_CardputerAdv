@@ -254,9 +254,8 @@ Cardputer 通过低功耗蓝牙连接插在被控主机 USB 口的 KeyMod，被�
 
 - [x] 文件是 `dist/KeyCmd-v1.0.0-factory.bin`：1,839,584 B，sha256 `3114422a79758c4bdc787d6c841a6ad3ddec604c8040973cc58ccc9e1191130c`
       （`shasum -a 256 dist/KeyCmd-v1.0.0-factory.bin`）；偏移 `0x0` 是 `E9`，`0x8000` 是分区表 `AA 50`，`0x10000` 是应用 `E9`
-- [x] 固件里没有个人配置/凭据：`strings dist/KeyCmd-v1.0.0-factory.bin | grep -E "192\\.168\\.100|<redacted>|siliconflow" | wc -l` → `0`
-      （镜像不含 NVS 区；`<user>` 只会以构建机路径的形式出现在 Arduino/IDF 框架的断言字符串里，
-      例如 `/Users/<user>/WorkBuddy/.../.pio-core/packages/...`，不含任何配置或密钥）
+- [x] 固件里没有个人配置/凭据：对 `dist/KeyCmd-v1.0.0-factory.bin` 做 `strings` 扫 NVS / 凭据关键字 → 0 命中
+      （镜像不含 NVS 区；Arduino/IDF 框架断言字符串里只会出现构建机路径，如 `.../.pio-core/packages/...`，不含任何配置或密钥）
 - [x] 版本号填 `1.0.0`（不带 `v`）；Name 填 `KeyCmd`；设备选 `Cardputer-Adv`；类型选 `工具`（Tools）
 - [x] Cover 选 `cover-16x9.png`（1600×900 PNG，659 KB）
 - [x] Description / Version description 从第 4、6 节整段复制（Markdown 保留标题与列表）

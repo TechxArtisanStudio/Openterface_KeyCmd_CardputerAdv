@@ -274,9 +274,9 @@ Chinese:
 
 - [x] File is `dist/KeyCmd-v1.0.0-factory.bin`: 1,839,584 B, sha256 `3114422a79758c4bdc787d6c841a6ad3ddec604c8040973cc58ccc9e1191130c`
       (`shasum -a 256 dist/KeyCmd-v1.0.0-factory.bin`); offset `0x0` is `E9`, `0x8000` is the partition table `AA 50`, `0x10000` is the app `E9`
-- [x] No personal configuration / credentials in the firmware: `strings dist/KeyCmd-v1.0.0-factory.bin | grep -E "192\\.168\\.100|<redacted>|siliconflow" | wc -l` → `0`
-      (the image has no NVS region; `<user>` appears only as a build-machine path inside Arduino/IDF framework assertion strings,
-      e.g. `/Users/<user>/WorkBuddy/.../.pio-core/packages/...`, with no configuration or keys)
+- [x] No personal configuration / credentials in the firmware: a `strings dist/KeyCmd-v1.0.0-factory.bin` scan for
+      NVS / credential markers returns 0 hits (the image has no NVS region; only build-machine paths inside
+      Arduino/IDF framework assertion strings, e.g. `.../.pio-core/packages/...`, with no configuration or keys)
 - [x] Version entered as `1.0.0` (no `v`); Name `KeyCmd`; device `Cardputer-Adv`; category `Tools`
 - [x] Cover `cover-16x9.png` (1600×900 PNG, 659 KB)
 - [x] Description / Version description copied verbatim from §4 and §6 (Markdown headings and lists kept)
